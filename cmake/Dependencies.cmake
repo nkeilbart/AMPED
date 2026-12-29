@@ -5,6 +5,12 @@
 
 include(FetchContent)
 
+# An FFTW built by scripts/install_fftw.sh is used if there is one. Set only then:
+# with FFTW_ROOT set, an FFTW installed on the system would not be found.
+if(NOT FFTW_ROOT AND EXISTS "${PROJECT_SOURCE_DIR}/.deps/fftw/lib")
+  set(FFTW_ROOT "${PROJECT_SOURCE_DIR}/.deps/fftw")
+endif()
+
 FetchContent_Declare(
   Kokkos
   GIT_REPOSITORY https://github.com/kokkos/kokkos.git

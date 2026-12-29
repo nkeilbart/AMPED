@@ -24,10 +24,7 @@
     {
       "name": "cpu",
       "displayName": "CPU reference build",
-      "inherits": "base",
-      "cacheVariables": {
-        "FFTW_ROOT": "${sourceDir}/.deps/fftw"
-      }
+      "inherits": "base"
     }
   ],
   "buildPresets": [
