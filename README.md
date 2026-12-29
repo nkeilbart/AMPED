@@ -21,8 +21,8 @@ design and the build order are in [docs/design.md](docs/design.md), timings in
 
 Requirements: CMake 3.27 or newer, Ninja, a C++20 compiler, and either
 
-- **GPU:** the CUDA toolkit 12.2 or newer with cuFFT, cuBLAS and cuSOLVER
-  (tested with 13.4), or
+- **GPU:** the CUDA toolkit 13.0 Update 2 or newer with cuFFT, cuBLAS and cuSOLVER
+  (tested with 13.4; older ones lack emulated double precision), or
 - **CPU:** BLAS, LAPACK, and FFTW in single and double precision.
 
 Kokkos, kokkos-fft and Catch2 are downloaded and built with the project.
