@@ -1,0 +1,32 @@
+# Static checks for all C++ in AMPED.
+# Run on the CPU build: clang-tidy -p build-cpu <files>
+#
+# Checks switched off, and why:
+#   performance-unnecessary-value-param   Kokkos arrays are handles and are passed by value.
+#   bugprone-macro-parentheses            Our few macros take type names, which cannot be parenthesized.
+#   readability-convert-member-functions-to-static
+#                                         Interfaces stay as member functions even when a backend
+#                                         happens not to use its state.
+#   performance-enum-size                 Saves nothing here and obscures the declaration.
+#   bugprone-exception-escape             Programs are allowed to end on an uncaught error.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  -bugprone-macro-parentheses,
+  -modernize-use-trailing-return-type,
+  -performance-enum-size,
+  -performance-unnecessary-value-param,
+  -readability-convert-member-functions-to-static,
+  -readability-function-cognitive-complexity,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-math-missing-parentheses
+CheckOptions:
+  # A statement that fits on the same line as its `if` or `for` needs no braces.
+  readability-braces-around-statements.ShortStatementLines: 1
+HeaderFilterRegex: 'src/amped/.*'

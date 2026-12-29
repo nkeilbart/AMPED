@@ -1,0 +1,41 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 27, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "Kokkos_ENABLE_SERIAL": "ON"
+      }
+    },
+    {
+      "name": "cuda",
+      "displayName": "NVIDIA GPU",
+      "inherits": "base",
+      "cacheVariables": {
+        "Kokkos_ENABLE_CUDA": "ON",
+        "AMPED_UNITY_TESTS": "ON"
+      }
+    },
+    {
+      "name": "cpu",
+      "displayName": "CPU reference build",
+      "inherits": "base",
+      "cacheVariables": {
+        "FFTW_ROOT": "${sourceDir}/.deps/fftw"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cuda", "configurePreset": "cuda" },
+    { "name": "cpu", "configurePreset": "cpu" }
+  ],
+  "testPresets": [
+    { "name": "cuda", "configurePreset": "cuda", "output": { "outputOnFailure": true } },
+    { "name": "cpu", "configurePreset": "cpu", "output": { "outputOnFailure": true } }
+  ]
+}

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Scalar and array types shared by the whole code.
+//
+// Every array on the device is one of the aliases below. Keeping to one set of
+// types means modules can hand arrays to each other without converting them.
+#pragma once
+
+#include <Kokkos_Core.hpp>
+
+#include <concepts>
+#include <type_traits>
+
+namespace amped {
+
+/// Where kernels run and where arrays live. Fixed when Kokkos is configured.
+using ExecutionSpace = Kokkos::DefaultExecutionSpace;
+using MemorySpace = ExecutionSpace::memory_space;
+
+template <typename T>
+concept RealScalar = std::same_as<T, float> || std::same_as<T, double>;
+
+template <RealScalar Real>
+using Complex = Kokkos::complex<Real>;
+
+/// An element type the device layer supports: real or complex, single or double.
+template <typename T>
+concept Scalar =
+    RealScalar<T> || std::same_as<T, Complex<float>> || std::same_as<T, Complex<double>>;
+
+namespace detail {
+template <typename S>
+struct RealOf {
+    using type = S;
+};
+template <typename Real>
+struct RealOf<Kokkos::complex<Real>> {
+    using type = Real;
+};
+}  // namespace detail
+
+/// The real type underlying a scalar: RealOf<Complex<float>> is float.
+template <Scalar S>
+using RealOf = typename detail::RealOf<S>::type;
+
+template <Scalar S>
+inline constexpr bool is_complex = !RealScalar<S>;
+
+// --- Arrays -----------------------------------------------------------------
+//
+// Large blocks are row-major (LayoutRight) with the batch indices first, so the
+// data of one band is contiguous and FFTs batch over the leading indices.
+// Small dense matrices are column-major (LayoutLeft), the layout BLAS and LAPACK
+// expect.
+
+/// One value per entry, for example eigenvalues.
+template <typename S>
+using Vector = Kokkos::View<S*, MemorySpace>;
+
+/// A small dense matrix, typically bands x bands. Indexed (row, column).
+template <typename S>
+using DenseMatrix = Kokkos::View<S**, Kokkos::LayoutLeft, MemorySpace>;
+
+/// Bands at one k-point. Indexed (band, coefficient).
+template <typename S>
+using BandBlock = Kokkos::View<S**, Kokkos::LayoutRight, MemorySpace>;
+
+/// Bands at several k-points. Indexed (k-point, band, coefficient).
+template <typename S>
+using CoefficientBlock = Kokkos::View<S***, Kokkos::LayoutRight, MemorySpace>;
+
+/// Bands on the real- or reciprocal-space grid. Indexed (k-point, band, x, y, z).
+template <typename S>
+using GridBlock = Kokkos::View<S*****, Kokkos::LayoutRight, MemorySpace>;
+
+/// Marks a read-only argument whose scalar type is fixed by another argument of
+/// the same call, so that callers can pass arrays without naming the type.
+template <typename T>
+using Input = std::type_identity_t<T>;
+
+}  // namespace amped
