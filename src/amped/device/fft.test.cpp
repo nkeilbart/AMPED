@@ -5,6 +5,8 @@
 
 #include <catch2/catch_template_test_macros.hpp>
 
+#include <stdexcept>
+
 namespace amped::fft_test {
 
 namespace {
@@ -103,6 +105,68 @@ TEMPLATE_TEST_CASE("to_real followed by to_reciprocal returns the input", "[devi
     fft.to_reciprocal(block);
 
     REQUIRE(largest_error(block, value) < Real(10) * fft_tolerance<Real>());
+}
+
+namespace {
+
+/// Fills a block with values that differ at every point of every band.
+template <typename Real>
+void fill_with_pattern(const GridBlock<Complex<Real>>& block) {
+    for_each(
+        "fill", whole_block, AMPED_KERNEL(int k, int b, int x, int y, int z) {
+            const Real phase = Real(0.3) * Real(1 + k + 2 * b) * Real(x + 3 * y + 5 * z);
+            block(k, b, x, y, z) =
+                Complex<Real>(Kokkos::cos(phase), Kokkos::sin(Real(1.3) * phase));
+        });
+}
+
+template <typename Real>
+Real largest_difference(const GridBlock<Complex<Real>>& a, const GridBlock<Complex<Real>>& b) {
+    return largest_error(
+        a, AMPED_KERNEL(int k, int band, int x, int y, int z) { return b(k, band, x, y, z); });
+}
+
+}  // namespace
+
+TEMPLATE_TEST_CASE("transforming a block in pieces gives the same result", "[device][fft]", float,
+                   double) {
+    using Real = TestType;
+    auto whole = make_block<Real>();
+    fill_with_pattern(whole);
+    BatchedFft<Real>(whole).to_reciprocal(whole);
+
+    // The block holds six transforms. Four per call leaves a last piece of two.
+    for (const int per_call : {1, 2, 4, 6}) {
+        auto pieces = make_block<Real>();
+        fill_with_pattern(pieces);
+        const BatchedFft<Real> fft(pieces, per_call);
+        REQUIRE(fft.transforms_per_call() == per_call);
+        fft.to_reciprocal(pieces);
+        REQUIRE(largest_difference(whole, pieces) < fft_tolerance<Real>());
+
+        // And back: the round trip returns the input.
+        fft.to_real(pieces);
+        auto original = make_block<Real>();
+        fill_with_pattern(original);
+        REQUIRE(largest_difference(original, pieces) < fft_tolerance<Real>());
+    }
+}
+
+TEMPLATE_TEST_CASE("the piece size must fit the block", "[device][fft]", float, double) {
+    using Real = TestType;
+    auto block = make_block<Real>();
+    REQUIRE_THROWS_AS(BatchedFft<Real>(block, -1), std::invalid_argument);
+    REQUIRE_THROWS_AS(BatchedFft<Real>(block, kpoints * bands + 1), std::invalid_argument);
+}
+
+TEMPLATE_TEST_CASE("the measured piece size is usable", "[device][fft]", float, double) {
+    using Real = TestType;
+    // Large enough that pieces of half the block are worth timing.
+    GridBlock<Complex<Real>> scratch("scratch", 1, 8, 32, 32, 32);
+    const int per_call = BatchedFft<Real>::fastest_transforms_per_call(scratch);
+    REQUIRE(per_call >= 1);
+    REQUIRE(per_call <= 8);
+    REQUIRE_NOTHROW(BatchedFft<Real>(scratch, per_call));
 }
 
 }  // namespace amped::fft_test
