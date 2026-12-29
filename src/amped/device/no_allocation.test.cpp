@@ -29,11 +29,14 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
 
     // Setup: everything here may allocate.
     Workspace<Real> workspace(shape);
-    LinearAlgebra linear_algebra(shape.bands);
+    LinearAlgebra linear_algebra(
+        LinearAlgebraShape{.max_dimension = shape.bands, .max_matrices = shape.kpoints});
+    DenseMatrixBatch<S> overlaps("overlaps", shape.bands, shape.bands, shape.kpoints);
+    VectorBatch<Real> all_eigenvalues("eigenvalues", shape.bands, shape.kpoints);
     Vector<Real> eigenvalues("eigenvalues", shape.bands);
     auto bands_lease = workspace.coefficient_blocks.borrow();
     for (int k = 0; k < shape.kpoints; ++k) {
-        BandBlock<S> bands = Kokkos::subview(bands_lease.view(), k, Kokkos::ALL, Kokkos::ALL);
+        BandBlock<S> bands = bands_at(bands_lease.view(), k);
         testing::fill_with_samples(bands, k);
     }
     auto grid_setup = workspace.grid_blocks.borrow();
@@ -50,18 +53,25 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
         auto matrix_lease = workspace.band_matrices.borrow();
         const auto& matrix = matrix_lease.view();
         for (int k = 0; k < shape.kpoints; ++k) {
-            BandBlock<S> bands = Kokkos::subview(bands_lease.view(), k, Kokkos::ALL, Kokkos::ALL);
-            BandBlock<S> rotated =
-                Kokkos::subview(rotated_lease.view(), k, Kokkos::ALL, Kokkos::ALL);
+            BandBlock<S> bands = bands_at(bands_lease.view(), k);
+            BandBlock<S> rotated = bands_at(rotated_lease.view(), k);
 
             // Orthonormalize, then diagonalize the overlap and rotate.
             linear_algebra.overlap(bands, bands, matrix);
             linear_algebra.cholesky(matrix);
             linear_algebra.solve_upper_triangular(matrix, bands);
+            linear_algebra.invert_upper_triangular(matrix);
             linear_algebra.overlap(bands, bands, matrix);
             linear_algebra.hermitian_eigensolve(matrix, eigenvalues);
             linear_algebra.rotate(bands, matrix, rotated);
         }
+
+        // The same for all k-points at once.
+        linear_algebra.overlap_each<S>(bands_lease.view(), bands_lease.view(), overlaps);
+        linear_algebra.cholesky_each(overlaps);
+        linear_algebra.overlap_each<S>(bands_lease.view(), bands_lease.view(), overlaps);
+        linear_algebra.hermitian_eigensolve_each(overlaps, all_eigenvalues);
+        linear_algebra.rotate_each<S>(bands_lease.view(), overlaps, rotated_lease.view());
     }
     Kokkos::fence();
 
