@@ -153,7 +153,7 @@ files and can be used on its own, so there is one here.
 
 | Step | Content |
 |---|---|
-| 1 | Device layer, workspace, allocation test |
+| 1 | Device layer, workspace, allocation test (done) |
 | 2 | Ground states with norm-conserving pseudopotentials: batched kernel, Chebyshev solver, mixing, symmetry |
 | 3 | Forces, stress, collinear spin, metals, relaxation of atoms and cell |
 | 4 | Mixed precision, gamma-point calculations, real-space projectors |

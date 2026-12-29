@@ -12,8 +12,63 @@ on Kokkos and designed for GPUs. It has two goals of equal weight:
 
 ## Status
 
-No code in this branch yet: it arrives in a series of pull requests, one part at
-a time. The design and the build order are in [docs/design.md](docs/design.md).
+Step 1 of the build order: the device layer (arrays, parallel loops, batched
+FFTs, dense linear algebra, scratch memory) with its tests. No physics yet. The
+design and the build order are in [docs/design.md](docs/design.md), timings in
+[docs/performance.md](docs/performance.md).
+
+## Building
+
+Requirements: CMake 3.27 or newer, Ninja, a C++20 compiler, and either
+
+- **GPU:** the CUDA toolkit 12.2 or newer with cuFFT, cuBLAS and cuSOLVER
+  (tested with 13.4), or
+- **CPU:** BLAS, LAPACK, and FFTW in single and double precision.
+
+Kokkos, kokkos-fft and Catch2 are downloaded and built with the project.
+
+```sh
+# GPU
+cmake --preset cuda
+cmake --build build-cuda
+ctest --preset cuda
+
+# CPU reference build
+scripts/install_fftw.sh        # only if FFTW is not installed; builds into .deps/
+cmake --preset cpu
+cmake --build build-cpu
+ctest --preset cpu
+```
+
+Paths that are specific to one machine (where CUDA or BLAS live) belong in
+`CMakeUserPresets.json`, which is not tracked.
+
+## Tests and code style
+
+Every pull request is built and tested on the CPU by GitHub Actions, which also
+checks the formatting. There is no GPU there: the GPU build and the static checks
+are run by hand.
+
+Formatting follows `.clang-format` and the static checks follow `.clang-tidy`.
+One script checks both. It needs a configured CPU build:
+
+```sh
+scripts/lint.sh                  # report, for the whole tree
+scripts/lint.sh --fix            # reformat in place, then report
+scripts/lint.sh --fix --changed  # static checks only on what the uncommitted work affects
+```
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `src/amped/device/` | The device layer: the only code that touches Kokkos or vendor libraries |
+| `src/amped/testing/` | Test entry point and shared test helpers |
+| `benchmarks/` | Timing programs |
+| `cmake/`, `scripts/` | Build support |
+| `docs/` | Design and measurements |
+
+Unit tests sit next to the code they test, as `<name>.test.cpp`.
 
 ## Scope
 
