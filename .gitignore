@@ -1,0 +1,31 @@
+# Build trees
+build/
+build-*/
+cmake-build-*/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+compile_commands.json
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Run output
+*.out
+*.log
+*.h5
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Locally built dependencies
+.deps/
+
+# Notes and rules for one machine
+CLAUDE.local.md
