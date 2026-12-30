@@ -22,6 +22,15 @@ option(AMPED_BUILD_BENCHMARKS "Build the timing programs" ON)
 option(AMPED_UNITY_TESTS "Compile the unit tests several files at a time" OFF)
 set(AMPED_UNITY_TESTS_BATCH 8 CACHE STRING "Files of the unit tests compiled together")
 
+# How the FFT grid is chosen by default: "fastest" weighs the measured FFT cost
+# of each grid size, "smallest" takes the smallest grid that fits.
+set(AMPED_DEFAULT_GRID_CHOICE "fastest" CACHE STRING "Default choice of the FFT grid")
+set_property(CACHE AMPED_DEFAULT_GRID_CHOICE PROPERTY STRINGS fastest smallest)
+if(NOT AMPED_DEFAULT_GRID_CHOICE MATCHES "^(fastest|smallest)$")
+  message(FATAL_ERROR "AMPED_DEFAULT_GRID_CHOICE must be fastest or smallest, "
+                      "not '${AMPED_DEFAULT_GRID_CHOICE}'")
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(Dependencies)
 

@@ -9,6 +9,17 @@ target_link_libraries(
   PUBLIC Kokkos::kokkos KokkosFFT::fft
   PRIVATE ${AMPED_LINEAR_ALGEBRA_LIBRARIES})
 
+# The basis: the cell, the FFT grid, k-points and the plane waves of each k-point.
+add_library(
+  amped_basis
+  amped/basis/cell.cpp
+  amped/basis/fft_grid.cpp
+  amped/basis/kpoints.cpp
+  amped/basis/plane_waves.cpp)
+target_link_libraries(amped_basis PUBLIC amped_device)
+target_compile_definitions(
+  amped_basis PUBLIC AMPED_DEFAULT_GRID_CHOICE=${AMPED_DEFAULT_GRID_CHOICE})
+
 # Unit tests sit next to the code they test, as <name>.test.cpp.
 if(AMPED_BUILD_TESTS)
   add_executable(
@@ -19,8 +30,13 @@ if(AMPED_BUILD_TESTS)
     amped/device/linear_algebra.test.cpp
     amped/device/parallel.test.cpp
     amped/device/workspace.test.cpp
-    amped/device/no_allocation.test.cpp)
-  target_link_libraries(amped_tests PRIVATE amped_device Catch2::Catch2)
+    amped/device/no_allocation.test.cpp
+    amped/basis/cell.test.cpp
+    amped/basis/fft_grid.test.cpp
+    amped/basis/kpoints.test.cpp
+    amped/basis/plane_waves.test.cpp
+    amped/basis/transfer.test.cpp)
+  target_link_libraries(amped_tests PRIVATE amped_basis amped_device Catch2::Catch2)
   if(AMPED_UNITY_TESTS)
     set_target_properties(amped_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE
                                                  ${AMPED_UNITY_TESTS_BATCH})
