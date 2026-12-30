@@ -38,9 +38,14 @@ Code: [`eigensolver/chebyshev_filter.hpp`](https://github.com/nkeilbart/AMPED/bl
 
 The interval has to reach above the highest eigenvalue. If it does not, the filter
 amplifies the highest states and the iteration diverges. A few Lanczos steps on a single
-band give a bound (Zhou and Li, 2011): the largest row sum of the small matrix that they
-build, counting the norm of what is left over in its last row, plus that norm once more.
-The result is about 30 % too high, which costs some strength of the filter.
+band give a bound (Zhou and Li, 2011). They build a small tridiagonal matrix. Its largest
+eigenvalue $\theta$ approaches the top from below, and
+
+$$\lambda_\text{top} \lesssim 1.05\,(\theta + \beta_m |y_m|),$$
+
+where $\beta_m$ is the norm of what the last step left over and $y_m$ the last component of the
+eigenvector that belongs to $\theta$. The sum alone was up to 3.4 % too low in tests with random
+starting vectors, hence the margin.
 
 Code: [`eigensolver/spectrum_bound.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/spectrum_bound.hpp).
 

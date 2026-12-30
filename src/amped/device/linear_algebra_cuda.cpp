@@ -16,7 +16,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -58,6 +57,56 @@ constexpr cudaDataType data_type() {
 template <Scalar S>
 constexpr cublasComputeType_t native_compute_type() {
     return std::same_as<RealOf<S>, float> ? CUBLAS_COMPUTE_32F : CUBLAS_COMPUTE_64F;
+}
+
+/// Bits of the fixed-point numbers of an emulated product. With 55 bits, products of real
+/// projectors and bands differed from native ones by 2e-15 of the largest element, as much
+/// as rounding. By default cuBLAS chooses the number for each product, which took 1.7 times
+/// as long.
+constexpr int emulation_bits = 55;
+
+/// A product of two blocks of bands or projectors, or of one block and a small matrix.
+struct BlockSizes {
+    int coefficients;
+    int left;   ///< bands in the block on the left
+    int right;  ///< bands in the block on the right, or in the result
+};
+
+BlockSizes block_sizes(cublasOperation_t op_a, const ProductShape& shape) {
+    const bool is_overlap = op_a != CUBLAS_OP_N;
+    // An overlap sums over the coefficients, a rotation has a row for each.
+    return is_overlap ? BlockSizes{shape.inner, shape.rows, shape.columns}
+                      : BlockSizes{shape.rows, shape.inner, shape.columns};
+}
+
+/// How many coefficients of an emulated product to do at a time in `workspace_bytes` of
+/// memory. Zero if the product is better done natively: emulation converts every element
+/// first, so it pays when each is used often enough. The limits were measured on an
+/// RTX 5080 (docs/performance.md).
+int coefficients_per_piece(std::size_t workspace_bytes, const BlockSizes& sizes) {
+    const double left = sizes.left;
+    const double right = sizes.right;
+    if (sizes.coefficients < 2000 || left * right < 40 * (left + right)) return 0;
+
+    const double fixed = emulated_product_bytes(sizes.left, sizes.right, 0);
+    const double each = emulated_product_bytes(sizes.left, sizes.right, 1) - fixed;
+    const double fitting = (static_cast<double>(workspace_bytes) - fixed) / each;
+    constexpr double smallest_piece = 512;
+    if (fitting < smallest_piece) return 0;
+    return static_cast<int>(std::min<double>(fitting, sizes.coefficients));
+}
+
+/// Whether double precision is so much slower than single on this card that emulating it
+/// can pay: 64 times on consumer cards, 2 on those made for computing.
+bool double_precision_is_slow() {
+    int device = 0;
+    int ratio = 0;
+    if (cudaGetDevice(&device) != cudaSuccess ||
+        cudaDeviceGetAttribute(&ratio, cudaDevAttrSingleToDoublePrecisionPerfRatio, device) !=
+            cudaSuccess) {
+        return false;
+    }
+    return ratio >= 16;
 }
 
 /// The conjugate transpose, which for real scalars is the plain transpose.
@@ -196,7 +245,6 @@ struct LinearAlgebra::Backend {
 
     /// Memory handed to cuBLAS for emulated products. Empty turns emulation off.
     Bytes emulation_workspace;
-    bool warned_about_emulation = false;
 
     void open_libraries();
     void reserve_solver_scratch(int n, int count);
@@ -220,17 +268,11 @@ struct LinearAlgebra::Backend {
     void multiply(cublasOperation_t op_a, const ProductShape& shape, ColumnMajor<const S> a,
                   ColumnMajor<const S> b, ColumnMajor<S> c, Keep keep, ProductPrecision precision);
 
-    /// The same for product number `index` alone, emulated.
+    /// The same for product number `index` alone, emulated, `piece` coefficients at a time.
     template <Scalar S>
     void multiply_emulated(cublasOperation_t op_a, const ProductShape& shape,
                            ColumnMajor<const S> a, ColumnMajor<const S> b, ColumnMajor<S> c, S kept,
-                           int index);
-
-    void warn_about_emulation();
-
-    [[nodiscard]] bool emulates(ProductPrecision precision) const {
-        return precision == ProductPrecision::emulated && emulation_workspace.size() > 0;
-    }
+                           int index, int piece);
 };
 
 /// Opens cuBLAS and cuSOLVER on the stream that Kokkos uses.
@@ -303,13 +345,19 @@ void LinearAlgebra::Backend::raise_scratch_sizes(int n, int count, void* matrix,
     host = std::max(host, *std::ranges::max_element(on_host));
 }
 
-/// Hands cuBLAS the memory for emulated products.
+/// Hands cuBLAS the memory for emulated products, and has it emulate whenever asked to.
 void LinearAlgebra::Backend::reserve_emulation_workspace(std::size_t bytes) {
-    if (bytes == 0) return;
+    if (bytes == 0 || !double_precision_is_slow()) return;
     emulation_workspace = Bytes(
         Kokkos::view_alloc(Kokkos::WithoutInitializing, "amped::LinearAlgebra::emulation"), bytes);
     check(cublasSetWorkspace(blas, emulation_workspace.data(), emulation_workspace.size()),
           "cublasSetWorkspace");
+    check(cublasSetEmulationStrategy(blas, CUBLAS_EMULATION_STRATEGY_EAGER),
+          "cublasSetEmulationStrategy");
+    check(cublasSetFixedPointEmulationMantissaControl(blas, CUDA_EMULATION_MANTISSA_CONTROL_FIXED),
+          "cublasSetFixedPointEmulationMantissaControl");
+    check(cublasSetFixedPointEmulationMaxMantissaBitCount(blas, emulation_bits),
+          "cublasSetFixedPointEmulationMaxMantissaBitCount");
 }
 
 template <Scalar S>
@@ -321,9 +369,13 @@ void LinearAlgebra::Backend::multiply(cublasOperation_t op_a, const ProductShape
     const auto [rows, columns, inner, count] = shape;
 
     if constexpr (std::same_as<RealOf<S>, double>) {
-        if (emulates(precision)) {
+        const int piece =
+            precision == ProductPrecision::emulated
+                ? coefficients_per_piece(emulation_workspace.size(), block_sizes(op_a, shape))
+                : 0;
+        if (piece > 0) {
             for (int i = 0; i < count; ++i) {
-                multiply_emulated<S>(op_a, shape, a, b, c, kept, i);
+                multiply_emulated<S>(op_a, shape, a, b, c, kept, i, piece);
             }
             return;
         }
@@ -345,33 +397,29 @@ void LinearAlgebra::Backend::multiply(cublasOperation_t op_a, const ProductShape
     }
 }
 
-/// If cuBLAS cannot get the memory that emulation needs, the product is redone
-/// natively and a warning is printed once.
 template <Scalar S>
 void LinearAlgebra::Backend::multiply_emulated(cublasOperation_t op_a, const ProductShape& shape,
                                                ColumnMajor<const S> a, ColumnMajor<const S> b,
-                                               ColumnMajor<S> c, S kept, int index) {
+                                               ColumnMajor<S> c, S kept, int index, int piece) {
     const S one(1);
-    const auto product = [&](cublasComputeType_t compute_type) {
-        return cublasGemmEx(blas, op_a, CUBLAS_OP_N, shape.rows, shape.columns, shape.inner, &one,
-                            a.matrix(index), data_type<S>(), a.leading_dimension, b.matrix(index),
-                            data_type<S>(), b.leading_dimension, &kept, c.matrix(index),
-                            data_type<S>(), c.leading_dimension, compute_type, CUBLAS_GEMM_DEFAULT);
-    };
-    cublasStatus_t status = product(CUBLAS_COMPUTE_64F_EMULATED_FIXEDPOINT);
-    if (status == CUBLAS_STATUS_ALLOC_FAILED) {
-        warn_about_emulation();
-        status = product(CUBLAS_COMPUTE_64F);
-    }
-    check(status, "an emulated matrix product");
-}
+    const bool is_overlap = op_a != CUBLAS_OP_N;
+    const int coefficients = block_sizes(op_a, shape).coefficients;
 
-void LinearAlgebra::Backend::warn_about_emulation() {
-    if (warned_about_emulation) return;
-    warned_about_emulation = true;
-    std::fprintf(stderr,
-                 "amped: not enough device memory for an emulated matrix product; "
-                 "using native double precision instead\n");
+    for (int first = 0; first < coefficients; first += piece) {
+        const int count = std::min(piece, coefficients - first);
+        // The pieces of an overlap add up. Those of a rotation are separate rows of c.
+        const int rows = is_overlap ? shape.rows : count;
+        const int inner = is_overlap ? count : shape.inner;
+        const S* const b_piece = b.matrix(index) + (is_overlap ? first : 0);
+        S* const c_piece = c.matrix(index) + (is_overlap ? 0 : first);
+        const S c_factor = is_overlap && first > 0 ? one : kept;
+        check(cublasGemmEx(blas, op_a, CUBLAS_OP_N, rows, shape.columns, inner, &one,
+                           a.matrix(index) + first, data_type<S>(), a.leading_dimension, b_piece,
+                           data_type<S>(), b.leading_dimension, &c_factor, c_piece, data_type<S>(),
+                           c.leading_dimension, CUBLAS_COMPUTE_64F_EMULATED_FIXEDPOINT,
+                           CUBLAS_GEMM_DEFAULT),
+              "an emulated matrix product");
+    }
 }
 
 LinearAlgebra::LinearAlgebra(const LinearAlgebraShape& shape)
@@ -385,7 +433,7 @@ LinearAlgebra::LinearAlgebra(const LinearAlgebraShape& shape)
 
 LinearAlgebra::~LinearAlgebra() = default;
 
-bool LinearAlgebra::emulation_reserved() const {
+bool LinearAlgebra::can_emulate() const {
     return backend_->emulation_workspace.size() > 0;
 }
 

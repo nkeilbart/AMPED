@@ -12,6 +12,7 @@
 #include "amped/eigensolver/chebyshev_solver.hpp"
 #include "silicon.hpp"
 
+#include <concepts>
 #include <cstdio>
 
 using namespace amped;
@@ -44,11 +45,16 @@ void run(const Silicon& system) {
     shape.fft_bands = fft_bands;
     shape.projectors = system.projectors.count();
     Workspace<Real> workspace(shape);
-    LinearAlgebra linear_algebra(band_count);
+    constexpr bool in_double = std::same_as<Real, double>;
+    constexpr auto products = ProductPrecision::emulated;
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = band_count,
+        .emulation_workspace_bytes =
+            in_double ? emulation_workspace_for(system.projectors.count(), band_count) : 0});
     const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, system.potential,
-                                        workspace, linear_algebra);
+                                        workspace, linear_algebra, products);
     const ChebyshevOptions options;
-    ChebyshevSolver<Real> solver(hamiltonian, workspace, linear_algebra, options);
+    ChebyshevSolver<Real> solver(hamiltonian, workspace, linear_algebra, options, products);
 
     CoefficientBlock<S> psi("psi", 1, band_count, system.basis.size());
     VectorBatch<Real> eigenvalues("eigenvalues", band_count, 1);
@@ -74,13 +80,12 @@ void run(const Silicon& system) {
     const double filter_ms =
         once_ms([&] { chebyshev_filter(hamiltonian, interval, options.degree, workspace, psi); });
     const double orthonormalize_ms = once_ms([&] {
-        orthonormalize(linear_algebra, workspace, OrthonormalizeBy::triangular_solve,
-                       ProductPrecision::native, psi);
+        orthonormalize(linear_algebra, workspace,
+                       in_double ? OrthonormalizeBy::product : OrthonormalizeBy::triangular_solve,
+                       products, psi);
     });
-    const double rayleigh_ritz_ms = once_ms([&] {
-        rayleigh_ritz(hamiltonian, linear_algebra, workspace, ProductPrecision::native, psi,
-                      eigenvalues);
-    });
+    const double rayleigh_ritz_ms = once_ms(
+        [&] { rayleigh_ritz(hamiltonian, linear_algebra, workspace, products, psi, eigenvalues); });
     std::printf(
         "%s  filter of degree %d %8.1f ms   orthonormalize %6.1f ms   Rayleigh-Ritz "
         "%6.1f ms\n\n",

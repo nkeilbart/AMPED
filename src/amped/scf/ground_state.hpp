@@ -60,6 +60,10 @@ struct ScfOptions {
 
     ChebyshevOptions solver;
     MixingOptions mixing;
+
+    /// How matrix products in double precision are done. Emulated ones need memory
+    /// reserved in the LinearAlgebra; without it they are native.
+    ProductPrecision products = ProductPrecision::emulated;
 };
 
 /// What one iteration found.
@@ -124,8 +128,9 @@ public:
           potential_("amped::GroundState::potential", points_),
           input_density_("amped::GroundState::input_density", points_),
           output_density_("amped::GroundState::output_density", points_),
-          hamiltonian_(system.basis, system.projectors, potential_, workspace, linear_algebra),
-          solver_(hamiltonian_, workspace, linear_algebra, options.solver),
+          hamiltonian_(system.basis, system.projectors, potential_, workspace, linear_algebra,
+                       options.products),
+          solver_(hamiltonian_, workspace, linear_algebra, options.solver, options.products),
           mixer_(system.density_grid, options.mixing) {
         local_pseudopotential(system.density_grid.basis(), system.atoms, system.pseudopotentials,
                               ion_potential_);

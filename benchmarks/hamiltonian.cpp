@@ -24,9 +24,6 @@ namespace {
 constexpr int band_count = 128;
 constexpr GridShape grid = amped::benchmark::silicon_grid;
 
-/// Device memory reserved for emulated products (benchmarks/emulation_memory_cuda.cpp).
-constexpr std::size_t emulation_workspace_bytes = std::size_t(5) << 30;
-
 template <RealScalar Real>
 void run(const System& system, int fft_bands, ProductPrecision precision) {
     using S = Complex<Real>;
@@ -37,10 +34,12 @@ void run(const System& system, int fft_bands, ProductPrecision precision) {
     shape.fft_bands = fft_bands;
     shape.projectors = system.projectors.count();
     Workspace<Real> workspace(shape);
-    LinearAlgebra linear_algebra(LinearAlgebraShape{
-        .max_dimension = band_count,
-        .emulation_workspace_bytes =
-            precision == ProductPrecision::emulated ? emulation_workspace_bytes : 0});
+    LinearAlgebra linear_algebra(
+        LinearAlgebraShape{.max_dimension = band_count,
+                           .emulation_workspace_bytes =
+                               precision == ProductPrecision::emulated
+                                   ? emulation_workspace_for(system.projectors.count(), band_count)
+                                   : 0});
     const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, system.potential,
                                         workspace, linear_algebra, precision);
 

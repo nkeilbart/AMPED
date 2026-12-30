@@ -310,7 +310,8 @@ namespace {
 /// and from emulated products, relative to the largest overlap.
 template <Scalar S>
 double emulation_error(int band_count, std::size_t workspace_bytes) {
-    const int many_coefficients = 4096;
+    // More than fit into one piece of an emulated product.
+    const int many_coefficients = 10000;
     BandBlock<S> block("block", band_count, many_coefficients);
     DenseMatrix<S> native("native", band_count, band_count);
     DenseMatrix<S> emulated("emulated", band_count, band_count);
@@ -337,23 +338,61 @@ double emulation_error(int band_count, std::size_t workspace_bytes) {
 
 }  // namespace
 
-// cuBLAS decides by itself whether a product is worth emulating and computes
-// small ones natively. This test covers the way there, not the emulation.
-TEMPLATE_TEST_CASE("a small product asked for as emulated agrees with native",
-                   "[device][linear_algebra]", double, Complex<double>) {
-    REQUIRE(emulation_error<TestType>(64, std::size_t(64) << 20) < 1e-12);
-}
-
-// Large enough to be emulated. Hidden, because it needs 5 GB of device memory:
-// run it with `amped_tests "[emulation]"`.
-TEMPLATE_TEST_CASE("an emulated product agrees with native", "[.][emulation]", double,
+TEMPLATE_TEST_CASE("an emulated product agrees with native", "[device][linear_algebra]", double,
                    Complex<double>) {
-    const double error = emulation_error<TestType>(1024, std::size_t(5) << 30);
-    REQUIRE(error < 1e-12);
-    // Exactly zero would mean that cuBLAS computed both products natively.
-    if (LinearAlgebra(LinearAlgebraShape{.emulation_workspace_bytes = 1}).emulation_reserved()) {
+    // Room for 4096 coefficients at a time.
+    constexpr std::size_t workspace = emulation_workspace_for(144, 144);
+    // Too small to be worth emulating.
+    REQUIRE(emulation_error<TestType>(16, workspace) == 0);
+
+    const double error = emulation_error<TestType>(144, workspace);
+    REQUIRE(error < 1e-14);
+    // Exactly zero would mean that both products were computed natively.
+    if (LinearAlgebra(LinearAlgebraShape{.emulation_workspace_bytes = 1}).can_emulate()) {
         REQUIRE(error > 0);
     }
+}
+
+TEMPLATE_TEST_CASE("an emulated rotation agrees with native", "[device][linear_algebra]", double,
+                   Complex<double>) {
+    using S = TestType;
+    const int bands_in = 100;
+    const int bands_out = 90;
+    const int many_coefficients = 10000;
+    BandBlock<S> block("block", bands_in, many_coefficients);
+    fill_with_samples(block, 6);
+    DenseMatrix<S> rotation("rotation", bands_in, bands_out);
+    for_each(
+        "rotation", extents(bands_in, bands_out),
+        AMPED_KERNEL(int i, int j) { rotation(i, j) = S(Kokkos::cos(1.0 + i * 0.7 + j * 1.3)); });
+    BandBlock<S> native("native", bands_out, many_coefficients);
+    BandBlock<S> emulated("emulated", bands_out, many_coefficients);
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = bands_in,
+        .emulation_workspace_bytes = emulation_workspace_for(bands_in, bands_out)});
+    // A rotation replaces what was there.
+    fill_with_samples(native, 7);
+    fill_with_samples(emulated, 8);
+
+    // Twice, so that the second result is added to the first.
+    linear_algebra.rotate(block, rotation, native, ProductPrecision::native);
+    linear_algebra.rotate(block, rotation, emulated, ProductPrecision::emulated);
+    linear_algebra.rotate_add(block, rotation, native, ProductPrecision::native);
+    linear_algebra.rotate_add(block, rotation, emulated, ProductPrecision::emulated);
+
+    const auto expected = host_copy(native);
+    const auto found = host_copy(emulated);
+    double largest_difference = 0;
+    double largest_value = 0;
+    for (int band = 0; band < bands_out; ++band) {
+        for (int g = 0; g < many_coefficients; ++g) {
+            largest_difference =
+                std::max(largest_difference, magnitude(S(expected(band, g) - found(band, g))));
+            largest_value = std::max(largest_value, magnitude(expected(band, g)));
+        }
+    }
+    REQUIRE(largest_value > 0);
+    REQUIRE(largest_difference < 1e-14 * largest_value);
 }
 
 TEMPLATE_LIST_TEST_CASE("inverting the Cholesky factor and multiplying equals the triangular solve",
@@ -483,6 +522,45 @@ TEMPLATE_LIST_TEST_CASE("the batched routines agree with one matrix at a time",
     }
 }
 
+TEMPLATE_TEST_CASE("emulated products of all k-points agree with native ones",
+                   "[device][linear_algebra]", double, Complex<double>) {
+    using S = TestType;
+    const int kpoints = 2;
+    const int many_bands = 90;
+    const int many_coefficients = 5000;
+    CoefficientBlock<S> blocks("blocks", kpoints, many_bands, many_coefficients);
+    for (int k = 0; k < kpoints; ++k) fill_with_samples(bands_at(blocks, k), 20 + k);
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = many_bands,
+        .max_matrices = kpoints,
+        .emulation_workspace_bytes = emulation_workspace_for(many_bands, many_bands)});
+
+    // Overlaps, and rotations by these overlaps.
+    const auto products = [&](ProductPrecision precision) {
+        DenseMatrixBatch<S> overlaps("overlaps", many_bands, many_bands, kpoints);
+        CoefficientBlock<S> rotated("rotated", kpoints, many_bands, many_coefficients);
+        linear_algebra.overlap_each<S>(blocks, blocks, overlaps, precision);
+        linear_algebra.rotate_each<S>(blocks, overlaps, rotated, precision);
+        return std::pair(host_copy(overlaps), host_copy(rotated));
+    };
+    const auto [native_overlaps, native_rotated] = products(ProductPrecision::native);
+    const auto [overlaps, rotated] = products(ProductPrecision::emulated);
+
+    const auto relative_difference = [](const auto& expected, const auto& found) {
+        double difference = 0;
+        double largest = 0;
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            const S a = expected.data()[i];
+            difference =
+                std::max(difference, static_cast<double>(magnitude(S(a - found.data()[i]))));
+            largest = std::max(largest, static_cast<double>(magnitude(a)));
+        }
+        return difference / largest;
+    };
+    REQUIRE(relative_difference(native_overlaps, overlaps) < 1e-13);
+    REQUIRE(relative_difference(native_rotated, rotated) < 1e-13);
+}
+
 TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at a time",
                         "[device][linear_algebra]", ScalarTypes) {
     using S = TestType;
@@ -501,11 +579,7 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
         fill_with_samples(bands_at(fewer, k), 30 + k);
         fill_with_samples(transposed(matrix_at(rotations, k)), 40 + k);
     }
-    // Emulated products take their own way through the k-points, also when cuBLAS
-    // then computes them natively because they are small.
-    const auto precision = GENERATE(ProductPrecision::native, ProductPrecision::emulated);
-    LinearAlgebra linear_algebra(LinearAlgebraShape{
-        .max_dimension = bands, .emulation_workspace_bytes = std::size_t(1) << 20});
+    LinearAlgebra linear_algebra(bands);
 
     // The largest difference between the first `count` columns of the
     // matrix of k-point `k` and a single matrix.
@@ -532,7 +606,7 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
     SECTION("overlaps") {
         DenseMatrixBatch<S> overlaps("overlaps", bands, columns, kpoints);
         DenseMatrix<S> single("single", bands, bands_out);
-        linear_algebra.overlap_each<S>(blocks, fewer, overlaps, precision);
+        linear_algebra.overlap_each<S>(blocks, fewer, overlaps);
         const auto host = host_copy(overlaps);
         for (int k = 0; k < kpoints; ++k) {
             linear_algebra.overlap<S>(bands_at(blocks, k), bands_at(fewer, k), single);
@@ -545,8 +619,8 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
         CoefficientBlock<S> added("added", kpoints, bands_out, coefficients);
         BandBlock<S> single("single", bands_out, coefficients);
         Kokkos::deep_copy(added, fewer);
-        linear_algebra.rotate_each<S>(blocks, rotations, rotated, precision);
-        linear_algebra.rotate_add_each<S>(blocks, rotations, added, precision);
+        linear_algebra.rotate_each<S>(blocks, rotations, rotated);
+        linear_algebra.rotate_add_each<S>(blocks, rotations, added);
         const auto rotated_host = host_copy(rotated);
         const auto added_host = host_copy(added);
         for (int k = 0; k < kpoints; ++k) {
@@ -565,7 +639,7 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
         for (int k = 0; k < kpoints; ++k) {
             fill_with_samples(transposed(matrix_at(left, k)), 50 + k);
         }
-        linear_algebra.multiply_each<S>(left, rotations, product, bands_out, precision);
+        linear_algebra.multiply_each<S>(left, rotations, product, bands_out);
         const auto left_host = host_copy(left);
         const auto right_host = host_copy(rotations);
         const auto host = host_copy(product);

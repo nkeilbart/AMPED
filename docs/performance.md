@@ -18,7 +18,7 @@ repository.
 | FFT round trip, double, unscaled | 4.7 to 8.1 ms | 4.5 to 7.9 ms |
 | Overlap, 512 bands, single | 3.1 ms | 2.9 ms |
 | Overlap, 512 bands, double | 110 ms | 108 ms |
-| Overlap, 512 bands, emulated double | not run | 23 ms |
+| Overlap, 512 bands, emulated double | not run | 14 ms |
 
 The FFT difference is the pass that divides by the number of grid points after the
 forward transform. `BatchedFft::to_reciprocal_unscaled` leaves it out, for callers
@@ -66,19 +66,40 @@ code: `BatchedFft::fastest_transforms_per_call` times a few sizes on the actual
 block at setup. On this card it picks 27 to 32 MB where pieces help and the
 whole block where they do not.
 
-## Memory for emulated double precision
+## Emulated double precision
 
-`benchmarks/emulation_memory_cuda.cpp`. For each emulated product cuBLAS
-allocates temporary device memory of its own: nothing up to 256 bands, where it does not emulate, and 3.9 GB at 512 bands,
-4.6 GB at 768 and 4.1 GB at 1024. A workspace handed to cuBLAS beforehand
-replaces that allocation, but only if it is large enough for the whole need;
-a smaller one is ignored. With the workspace the product is also faster,
-because the allocation itself is slow: 23 ms against 110 ms at 512 bands,
-135 ms against 232 ms at 1024. `LinearAlgebra` therefore emulates only when
-it was built with a workspace (`LinearAlgebraShape::emulation_workspace_bytes`),
-and redoes a product natively if cuBLAS reports that it could not allocate.
-cuBLAS cannot be asked how much it will need, and the need may depend on the
-values in the matrices, which here were artificial.
+Consumer cards are slow in double precision. cuBLAS can compute a double-precision matrix
+product with fixed-point numbers instead. `benchmarks/emulation_cuda.cpp`, complex
+products of two blocks of bands:
+
+| Bands x bands, coefficients | Native | Emulated in one call | Emulated, 4096 coefficients at a time |
+|---|---|---|---|
+| 64 x 64, 4,000 | 0.27 ms | 0.47 ms, 128 MB | |
+| 512 x 16, 17,845 | 1.7 ms | 4.3 ms, 576 MB | 4.7 ms, 160 MB |
+| 144 x 144, 17,845 | 4.5 ms | 2.8 ms, 448 MB | 2.9 ms, 128 MB |
+| 512 x 144, 17,845 | 11 ms | 5.0 ms, 576 MB | 5.1 ms, 160 MB |
+| 512 x 512, 60,000 | 194 ms | 19 ms, 1.3 GB | 26 ms, 160 MB |
+| 2048 x 512, 60,000 | 631 ms | 65 ms, 4.8 GB | 63 ms, 384 MB |
+
+`LinearAlgebra` uses these results in three ways:
+
+- **Pieces.** The memory that cuBLAS needs grows with the number of coefficients in one call. In
+  pieces of 4096 it is small, for no more than a third of the speed. For 64 silicon atoms 151 MB
+  are reserved. The need was measured from 64 x 64 to 4096 x 1024 (`emulated_product_bytes`), and
+  the pieces are made to fit.
+- **55 bits.** Left to itself cuBLAS chooses the number of bits for each product, which takes
+  14 ms for the two products of the nonlocal potential below, instead of 8.2 ms. With 55 bits
+  they differ from native ones by 2e-15 of the largest element, as much as rounding. With 45
+  bits it is 2e-13.
+- **Only where it pays.** Emulation converts every element first. Small products, and those
+  with few bands on one side, stay native. So do all products on cards with fast double precision.
+
+An emulated rotation loses accuracy when the bands have very different norms, about as much as
+their norms spread. Filtered bands do. With a strong filter, where the spread could reach a
+thousand, they are therefore orthonormalized by the triangular solve.
+
+The environment variable `CUBLAS_EMULATE_DOUBLE_PRECISION` overrides all this: 1 emulates native
+products too, 0 turns emulation off.
 
 ## Applying the inverse Cholesky factor
 
@@ -88,15 +109,15 @@ inverting the small factor and multiplying.
 | Coefficients x bands | Precision | Solve | Product | Emulated product |
 |---|---|---|---|---|
 | 17,845 x 128 | single | 0.18 ms | 0.17 ms | |
-| 17,845 x 128 | double | 3.7 ms | 3.1 ms | 3.1 ms |
+| 17,845 x 128 | double | 3.7 ms | 3.2 ms | 2.1 ms |
 | 71,380 x 512 | single | 9.3 ms | 12.8 ms | |
-| 71,380 x 512 | double | 125 ms | 181 ms | 29 ms |
+| 71,380 x 512 | double | 125 ms | 180 ms | 21 ms |
 | 142,760 x 1024 | single | 59 ms | 95 ms | |
-| 142,760 x 1024 | double | 857 ms | 1435 ms | 117 ms |
+| 142,760 x 1024 | double | 851 ms | 1424 ms | 91 ms |
 
 Product times include inverting the factor. In single precision the solve is
-the better choice. In double precision with many bands the emulated product is
-4 to 7 times faster than the solve.
+the better choice. In double precision the emulated product is faster from 128 bands on, and
+6 to 9 times faster with many.
 
 ## Hermitian eigensolver
 
@@ -168,14 +189,18 @@ the step at 64 MB per call described above.
 |---|---|---|---|---|
 | AMPED, single, 16 bands on the grid | 3.5 ms | 2.4 ms | 1.1 ms | 0.027 ms |
 | AMPED, single, 128 bands on the grid | 5.1 ms | 4.0 ms | 1.1 ms | 0.040 ms |
-| AMPED, double, 16 bands on the grid | 42 ms | 21 ms | 21 ms | 0.33 ms |
+| AMPED, double, 16 bands on the grid | 30 ms | 21 ms | 9.2 ms | 0.23 ms |
+| AMPED, double, native products | 42 ms | 21 ms | 21 ms | 0.33 ms |
 | Quantum ESPRESSO `h_psi`, double | | | | about 0.37 ms |
 
 The number for Quantum ESPRESSO is an estimate from an earlier run: 2.42 s in `h_psi`,
 divided by about 6,600 applications to one band. That count is derived from the number of
-FFTs in its timing report. In double precision the two codes are comparable, no more can be
-said. Single precision is about twelve times faster than double. Emulated products make no difference
-at this size.
+FFTs in its timing report. Single precision is about eight times faster than double.
+
+Only 829 of the 5184 columns of the grid along z hold plane waves, and 33 of its 72 planes
+along x. Transforming only these was tried. In double precision it takes the local term from 19
+to 14 ms, but in single from 2.5 to 3.0 ms. It is not used: it needs a second way of doing FFTs, for
+the precision that is to do the smaller part of the work.
 
 ## One iteration of the eigensolver
 
@@ -184,10 +209,10 @@ degree 10.
 
 | | Single | Double |
 |---|---|---|
-| One iteration | 44 ms | 484 ms |
-| of which the filter (10 applications of H) | 37 ms | 420 ms |
-| orthonormalization | 0.6 ms | 7 ms |
-| Rayleigh-Ritz step, with the residual | 7 ms | 56 ms |
+| One iteration | 43 ms | 349 ms |
+| of which the filter (10 applications of H) | 36 ms | 301 ms |
+| orthonormalization | 0.6 ms | 6 ms |
+| Rayleigh-Ritz step, with the residual | 7 ms | 42 ms |
 | Top of the spectrum (6 Lanczos steps) | 1.7 ms | 4.3 ms |
 
 Starting from noise, the residual per band falls from 3.3 to 1e-3 hartree in 7 iterations,
@@ -217,18 +242,19 @@ and number of bands, one process.
 
 | | Iterations | Time | Total energy | GPU memory |
 |---|---|---|---|---|
-| AMPED, single, density to 1e-5 | 9 | 0.7 s | 1.0e-5 Ry above double | |
-| AMPED, double, density to 1e-7 | 14 | 9.8 s | | 0.85 GB |
+| AMPED, single, density to 1e-5 | 9 | 0.7 s | 9e-6 Ry above double | |
+| AMPED, double, density to 1e-7 | 13 | 6.7 s | | 1.0 GB |
+| Quantum ESPRESSO, double, to 1e-8 Ry | 12 | 5.0 s | | |
 | Quantum ESPRESSO, double, to 1e-12 Ry | 19 | 7.8 s | | 1.4 GB |
 
 The total energy of the single-precision run moves by about 1e-5 Ry from step to step, so it
-is good to about that much here.
+is good to about that much here. The memory is what `nvidia-smi` shows above the idle card,
+including the CUDA runtime and, in double, 151 MB for emulated products.
 
-In double precision AMPED is the slower one, although it stops at a looser tolerance.
-Applying the Hamiltonian takes most of the time, 11 times per band and iteration. Single
-precision is about nine times faster per iteration: this card does matrix products about 20
-times faster in single than in double, and FFTs 5 to 8 times.
-The memory is what `nvidia-smi` shows above the idle card, including the CUDA runtime.
+In double precision Quantum ESPRESSO is faster. The reason is its solver, not the cost of
+applying the Hamiltonian: it applies it to a band about 6,300 times (estimated from its timing
+report), the Chebyshev filter here about 25,000 times. The degree of the filter makes little
+difference: with 8 to 12 the time of the whole run changes by 7 % at most.
 
 ## Which grid sizes are fast
 

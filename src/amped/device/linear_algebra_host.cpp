@@ -228,7 +228,7 @@ LinearAlgebra::LinearAlgebra(const LinearAlgebraShape& shape) {
 
 LinearAlgebra::~LinearAlgebra() = default;
 
-bool LinearAlgebra::emulation_reserved() const {
+bool LinearAlgebra::can_emulate() const {
     return false;
 }
 
