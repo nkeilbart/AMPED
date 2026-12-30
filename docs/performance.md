@@ -217,12 +217,14 @@ and number of bands, one process.
 
 | | Iterations | Time | Total energy | GPU memory |
 |---|---|---|---|---|
-| AMPED, single, density to 1e-5 | 13 | 0.9 s | 9e-7 Ry below double | |
-| AMPED, double, density to 1e-7 | 21 | 13.7 s | | 0.88 GB |
+| AMPED, single, density to 1e-5 | 9 | 0.7 s | 1.0e-5 Ry above double | |
+| AMPED, double, density to 1e-7 | 14 | 9.8 s | | 0.85 GB |
 | Quantum ESPRESSO, double, to 1e-12 Ry | 19 | 7.8 s | | 1.4 GB |
 
 In double precision AMPED is the slower one, although it stops at a looser tolerance.
-Applying the Hamiltonian takes most of the time, 11 times per band and iteration.
+Applying the Hamiltonian takes most of the time, 11 times per band and iteration. Single
+precision is about nine times faster per iteration: this card does matrix products about 20
+times faster in single than in double, and FFTs 5 to 8 times.
 The memory is what `nvidia-smi` shows above the idle card, including the CUDA runtime.
 
 ## Which grid sizes are fast

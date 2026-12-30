@@ -8,29 +8,60 @@
 // usually diverges, so each iteration starts from a mixture of earlier
 // densities.
 //
-// The method here is that of P. Pulay, Chem. Phys. Lett. 73, 393 (1980), in
-// the form used for densities by G. Kresse and J. Furthmueller, Phys. Rev. B
-// 54, 11169 (1996), section IV C. With the input densities n_i of the last few
-// iterations and their residuals R_i = (output of n_i) - n_i, it finds the
-// combination sum_i c_i R_i, with sum_i c_i = 1, of smallest norm: the best
-// guess for a zero residual that the history allows, if the residual depends
-// linearly on the density. The next input is that combination of the inputs,
-// moved a step along the combined residual:
-//     n = sum_i c_i (n_i + step * R_i).
+// The method is that of P. Pulay, Chem. Phys. Lett. 73, 393 (1980). With the input
+// densities n_i of the last few iterations and their residuals
+// R_i = (output of n_i) - n_i, it finds the combination sum_i c_i R_i, with
+// sum_i c_i = 1, of smallest norm: the best guess for a zero residual that the
+// history allows, if the residual depends linearly on the density. The next input is
+// that combination of the inputs, moved a step along the combined residual:
+//     n = sum_i c_i (n_i + P R_i).
+//
+// Charge that moves over a long distance changes the potential most, as 4 pi / G^2. In
+// a long cell it can slosh from end to end with a growing amplitude. The densities are
+// therefore mixed as plane-wave coefficients, where long wavelengths are treated with
+// more care in two ways:
+//   - The norm is the electrostatic energy of the residual, sum_G |R(G)|^2 / G^2.
+//   - The step is shorter for them: P = step * G^2 / (G^2 + q^2) (G. P. Kerker, Phys.
+//     Rev. B 23, 3082 (1981)).
+//
+// A density is real, so its coefficient at -G is the conjugate of the one at G. Only
+// one of each such pair is kept.
 #pragma once
 
-#include "amped/device/types.hpp"
+#include "amped/density/density_grid.hpp"
 
-#include <cstddef>
 #include <vector>
 
 namespace amped {
 
+struct MixingOptions {
+    /// Iterations that are remembered.
+    int history = 8;
+
+    /// The fraction of the residual that is added at short wavelengths.
+    double step = 0.7;
+
+    /// q in 1/bohr: residuals with a smaller wave vector are damped.
+    double damping_wave_vector = 0.8;
+};
+
+/// The input densities of the last iterations and their residuals, as plane-wave
+/// coefficients.
+struct MixingHistory {
+    /// G = 0, and one of every pair G, -G, as numbers in the basis of the grid.
+    Vector<int> half;
+
+    /// Indexed (iteration, position in half).
+    Table<Complex<double>> inputs;
+    Table<Complex<double>> residuals;
+
+    MixingHistory(const PlaneWaveBasis& basis, int iterations);
+};
+
 class PulayMixer {
 public:
-    /// Reserves room for `history` densities of `points` values each. `step`
-    /// is the fraction of the residual that is added.
-    explicit PulayMixer(std::size_t points, int history = 8, double step = 0.7);
+    /// The grid must outlive the mixer. Its scratch is used by mix().
+    explicit PulayMixer(const DensityGrid& grid, const MixingOptions& options = {});
 
     /// Given the `output` density computed from `input`, replaces `input` by
     /// the density for the next iteration.
@@ -44,14 +75,12 @@ private:
     /// false if the residuals are too nearly dependent to tell them apart.
     bool solve_for_coefficients();
 
-    int history_;
-    double step_;
+    const DensityGrid& grid_;
+    MixingOptions options_;
     int stored_ = 0;  ///< iterations in the history
     int newest_ = 0;  ///< where the latest one is kept
 
-    /// Input densities and their residuals. Indexed (iteration, grid point).
-    Table<double> inputs_;
-    Table<double> residuals_;
+    MixingHistory history_;
 
     /// <R_i | R_j>, row after row.
     std::vector<double> overlaps_;

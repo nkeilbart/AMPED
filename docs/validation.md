@@ -17,7 +17,7 @@ the same cell, cutoff and pseudopotential file.
 | Sum of atomic densities in reciprocal space | The same | Within 7e-11; values up to 0.03 |
 | One turn of the self-consistent loop: the potential of that density, its bands, and their density | The same | Occupied eigenvalues within 7e-10 Ry; density within 1.5e-9 of at most 0.093 electrons per bohr³ |
 | Self-consistent ground state | Two silicon atoms, a skewed cell, 8 k-points, 30 Ry | One-electron, Hartree and exchange-correlation energy within 5e-9 Ry, eigenvalues within 9e-10 Ry, Ewald energy within 4e-8 Ry |
-| Self-consistent ground state | 64 silicon atoms, 25 Ry, 144 bands | The same three energies within 6e-8 Ry; Ewald energy 2.88e-6 Ry higher, see below |
+| Self-consistent ground state | 64 silicon atoms, 25 Ry, 144 bands | The same three energies within 1e-6 Ry and their sum within 3e-8 Ry, at a density converged to 1e-7; Ewald energy 2.88e-6 Ry higher, see below |
 
 The first two are unit tests, in `src/amped/basis/plane_waves.test.cpp`. They compare
 with numbers that `pw.x` printed. A unit test in `src/amped/xc/xc.test.cpp` compares the LDA and

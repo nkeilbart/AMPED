@@ -22,6 +22,9 @@ namespace amped {
 /// are too few bands.
 inline void fill_lowest_bands(double electrons, const KPoints& kpoints,
                               const VectorBatch<double>& weights) {
+    if (std::cmp_not_equal(kpoints.count(), weights.extent(1))) {
+        throw std::invalid_argument("occupations: the weights do not match the k-points");
+    }
     const int occupied = static_cast<int>(std::lround(electrons / 2));
     if (std::abs(electrons - 2 * occupied) > 1e-8) {
         throw std::invalid_argument("occupations: an odd number of electrons needs smearing");

@@ -92,6 +92,7 @@ if(AMPED_BUILD_TESTS)
     amped/pseudopotential_reader/xml_reader.test.cpp
     amped/scf/ground_state.test.cpp
     amped/scf/mixer.test.cpp
+    amped/scf/occupations.test.cpp
     amped/xc/xc.test.cpp)
   target_link_libraries(amped_tests PRIVATE amped_ground_state amped_hamiltonian amped_pseudopotential amped_basis amped_device amped_pseudopotential_reader
                                             Catch2::Catch2)

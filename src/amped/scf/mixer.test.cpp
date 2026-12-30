@@ -7,7 +7,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cmath>
+#include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace amped::mixer_test {
@@ -16,31 +19,96 @@ using Catch::Approx;
 
 namespace {
 
+constexpr int wave_count = 5;
+using Amplitudes = std::array<double, wave_count>;
+
+constexpr double mean_density = 0.05;
+
+/// Densities made of a few cosine waves,
+///     n(r) = mean + sum_w a_w cos(2 pi m_w . f),
+/// at the fractional coordinates f. They are described by their amplitudes a_w.
+struct Waves {
+    static constexpr std::array<std::array<int, 3>, wave_count> miller = {
+        {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, -1, 0}, {1, 0, 2}}};
+
+    Cell cell{{{{6.0, 0.3, 0.0}, {0.0, 5.0, 0.4}, {0.2, 0.0, 7.0}}}};
+    double cutoff = 6.0;
+    GridShape shape = fft_grid_for(cell, cutoff);
+    DensityGrid grid{cell, shape, cutoff};
+
+    [[nodiscard]] double wave(int w, int x, int y, int z) const {
+        const double turns = static_cast<double>(miller[w][0] * x) / shape[0] +
+                             static_cast<double>(miller[w][1] * y) / shape[1] +
+                             static_cast<double>(miller[w][2] * z) / shape[2];
+        return std::cos(2 * std::numbers::pi * turns);
+    }
+
+    void set(const Vector<double>& density, const Amplitudes& amplitudes) const {
+        std::vector<double> values;
+        for (int x = 0; x < shape[0]; ++x) {
+            for (int y = 0; y < shape[1]; ++y) {
+                for (int z = 0; z < shape[2]; ++z) {
+                    double value = mean_density;
+                    for (int w = 0; w < wave_count; ++w) {
+                        value += amplitudes[w] * wave(w, x, y, z);
+                    }
+                    values.push_back(value);
+                }
+            }
+        }
+        copy_from_host(values, density);
+    }
+
+    [[nodiscard]] Vector<double> density(const Amplitudes& amplitudes) const {
+        const Vector<double> result("density", grid.point_count());
+        set(result, amplitudes);
+        return result;
+    }
+
+    /// The amplitudes of a density: the waves are orthogonal on the grid.
+    [[nodiscard]] Amplitudes amplitudes(const Vector<double>& density) const {
+        const auto host = host_copy(density);
+        Amplitudes result{};
+        std::size_t point = 0;
+        for (int x = 0; x < shape[0]; ++x) {
+            for (int y = 0; y < shape[1]; ++y) {
+                for (int z = 0; z < shape[2]; ++z, ++point) {
+                    for (int w = 0; w < wave_count; ++w) {
+                        result[w] += 2 * host(point) * wave(w, x, y, z) /
+                                     static_cast<double>(grid.point_count());
+                    }
+                }
+            }
+        }
+        return result;
+    }
+};
+
 /// A stand-in for a calculation whose output depends linearly on its input:
-/// output_i = offset_i + slope_i * input_i, with the fixed point
-/// offset_i / (1 - slope_i). Slopes below -1 make feeding the output straight
+/// output_w = offset_w + slope_w * input_w for each amplitude, with the fixed point
+/// offset_w / (1 - slope_w). Slopes below -1 make feeding the output straight
 /// back in diverge, as real calculations do.
-const std::vector<double> slopes = {-3.0, -1.5, -0.4, 0.2, 0.6};
-const std::vector<double> offsets = {1.0, 2.0, -1.0, 0.5, 3.0};
+constexpr Amplitudes slopes = {-3.0, -1.5, -0.4, 0.2, 0.6};
+constexpr Amplitudes offsets = {1.0, 2.0, -1.0, 0.5, 3.0};
 
-Vector<double> device_vector(const std::vector<double>& values) {
-    Vector<double> vector("values", values.size());
-    copy_from_host(values, vector);
-    return vector;
-}
-
-void compute_output(const Vector<double>& slope, const Vector<double>& offset,
-                    const Vector<double>& input, const Vector<double>& output) {
-    for_each(
-        "compute_output", extents(input.extent(0)),
-        AMPED_KERNEL(int i) { output(i) = offset(i) + slope(i) * input(i); });
-}
-
-double largest_error(const Vector<double>& input) {
-    const auto host = host_copy(input);
+/// Runs `iterations` of the stand-in and returns the largest distance of an amplitude
+/// from its fixed point. `size` scales the whole problem.
+double error_after(int iterations, const Waves& waves, PulayMixer& mixer,
+                   const Vector<double>& input, double size = 1) {
+    const Vector<double> output("output", waves.grid.point_count());
+    for (int iteration = 0; iteration < iterations; ++iteration) {
+        const Amplitudes current = waves.amplitudes(input);
+        Amplitudes next{};
+        for (int w = 0; w < wave_count; ++w) {
+            next[w] = size * offsets[w] + slopes[w] * current[w];
+        }
+        waves.set(output, next);
+        mixer.mix(input, output);
+    }
+    const Amplitudes last = waves.amplitudes(input);
     double largest = 0;
-    for (std::size_t i = 0; i < slopes.size(); ++i) {
-        largest = std::max(largest, std::abs(host(i) - offsets[i] / (1 - slopes[i])));
+    for (int w = 0; w < wave_count; ++w) {
+        largest = std::max(largest, std::abs(last[w] - size * offsets[w] / (1 - slopes[w])));
     }
     return largest;
 }
@@ -48,94 +116,91 @@ double largest_error(const Vector<double>& input) {
 }  // namespace
 
 TEST_CASE("the first mixing step moves a fraction of the way to the output", "[mixer]") {
-    const Vector<double> input = device_vector({1.0, 2.0, 3.0});
-    const Vector<double> output = device_vector({2.0, 2.0, -1.0});
-    PulayMixer mixer(3, 4, 0.25);
+    const Waves waves;
+    const Amplitudes before = {0.01, 0.02, -0.01, 0.0, 0.03};
+    const Amplitudes target = {0.02, 0.02, 0.03, 0.01, -0.01};
+    const Vector<double> output = waves.density(target);
 
-    mixer.mix(input, output);
+    // Without damping the fraction is the same for every wave. With it, a wave G moves
+    // G^2 / (G^2 + q^2) times as far.
+    for (const double q : {0.0, 0.8}) {
+        const Vector<double> input = waves.density(before);
+        PulayMixer mixer(waves.grid, {.history = 4, .step = 0.25, .damping_wave_vector = q});
+        mixer.mix(input, output);
 
-    const auto mixed = host_copy(input);
-    REQUIRE(mixed(0) == Approx(1.25));
-    REQUIRE(mixed(1) == Approx(2.0));
-    REQUIRE(mixed(2) == Approx(2.0));
+        const Amplitudes mixed = waves.amplitudes(input);
+        for (int w = 0; w < wave_count; ++w) {
+            const auto& m = Waves::miller[w];
+            const Vector3 g = waves.cell.wave_vector(
+                {static_cast<double>(m[0]), static_cast<double>(m[1]), static_cast<double>(m[2])});
+            const double step = 0.25 * dot(g, g) / (dot(g, g) + q * q);
+            REQUIRE(mixed[w] == Approx(before[w] + step * (target[w] - before[w])).margin(1e-14));
+        }
+        // The number of electrons stays.
+        const auto host = host_copy(input);
+        double sum = 0;
+        for (std::size_t i = 0; i < host.extent(0); ++i) sum += host(i);
+        REQUIRE(sum / static_cast<double>(host.extent(0)) == Approx(mean_density).epsilon(1e-12));
+    }
 }
 
 TEST_CASE("Pulay mixing solves a linear problem once the history spans it", "[mixer]") {
-    const Vector<double> slope = device_vector(slopes);
-    const Vector<double> offset = device_vector(offsets);
-    const Vector<double> input = device_vector({0.0, 0.0, 0.0, 0.0, 0.0});
-    const Vector<double> output("output", slopes.size());
-    PulayMixer mixer(slopes.size(), 8, 0.5);
-
     // Five unknowns: six iterations give five independent residual
     // differences, after which the combination with zero residual exists.
-    for (int iteration = 0; iteration < 7; ++iteration) {
-        compute_output(slope, offset, input, output);
-        mixer.mix(input, output);
-    }
-    REQUIRE(largest_error(input) < 1e-9);
+    const Waves waves;
+    const Vector<double> input = waves.density({});
+    PulayMixer mixer(waves.grid, {.step = 0.5});
+    REQUIRE(error_after(7, waves, mixer, input) < 1e-9);
 }
 
 TEST_CASE("mixing keeps working when the history is full and after a reset", "[mixer]") {
-    const Vector<double> slope = device_vector(slopes);
-    const Vector<double> offset = device_vector(offsets);
-    const Vector<double> input = device_vector({0.0, 0.0, 0.0, 0.0, 0.0});
-    const Vector<double> output("output", slopes.size());
     // A history shorter than the problem: old iterations are overwritten.
-    PulayMixer mixer(slopes.size(), 3, 0.3);
-
-    for (int iteration = 0; iteration < 60; ++iteration) {
-        compute_output(slope, offset, input, output);
-        mixer.mix(input, output);
-    }
-    REQUIRE(largest_error(input) < 1e-8);
+    const Waves waves;
+    const Vector<double> input = waves.density({});
+    PulayMixer mixer(waves.grid, {.history = 3, .step = 0.3});
+    REQUIRE(error_after(80, waves, mixer, input) < 1e-8);
 
     mixer.reset();
-    compute_output(slope, offset, input, output);
-    mixer.mix(input, output);
-    REQUIRE(largest_error(input) < 1e-8);
+    REQUIRE(error_after(1, waves, mixer, input) < 1e-8);
 }
 
 TEST_CASE("mixing keeps its history when the residuals become small", "[mixer]") {
-    // The same problem close to its solution, where every residual is below 1e-9.
-    const Vector<double> slope = device_vector(slopes);
-    const Vector<double> offset = device_vector({0.0, 0.0, 0.0, 0.0, 0.0});
-    const Vector<double> input = device_vector({1e-10, -2e-10, 1e-10, 2e-10, 1e-10});
-    const Vector<double> output("output", slopes.size());
-    PulayMixer mixer(slopes.size(), 8, 0.5);
-    for (int iteration = 0; iteration < 7; ++iteration) {
-        compute_output(slope, offset, input, output);
-        mixer.mix(input, output);
-    }
-    const auto solution = host_copy(input);
-    for (std::size_t i = 0; i < slopes.size(); ++i) REQUIRE(std::abs(solution(i)) < 1e-18);
+    const Waves waves;
+    const Vector<double> input = waves.density({});
+    PulayMixer mixer(waves.grid, {.step = 0.5});
+    REQUIRE(error_after(7, waves, mixer, input, 1e-7) < 1e-14);
 }
 
 TEST_CASE("a density that reproduces itself is left as it is", "[mixer]") {
-    const Vector<double> input = device_vector({1.0, 2.0});
-    const Vector<double> output = device_vector({1.0, 2.0});
-    PulayMixer mixer(2);
+    const Waves waves;
+    const Amplitudes amplitudes = {0.01, 0.02, -0.01, 0.0, 0.03};
+    const Vector<double> input = waves.density(amplitudes);
+    const Vector<double> output = waves.density(amplitudes);
+    PulayMixer mixer(waves.grid);
     mixer.mix(input, output);
     mixer.mix(input, output);
-    const auto mixed = host_copy(input);
-    REQUIRE(mixed(0) == 1.0);
-    REQUIRE(mixed(1) == 2.0);
+    const Amplitudes mixed = waves.amplitudes(input);
+    for (int w = 0; w < wave_count; ++w) REQUIRE(std::abs(mixed[w] - amplitudes[w]) < 1e-15);
 }
 
 TEST_CASE("mixing does not allocate or copy", "[mixer]") {
-    const Vector<double> slope = device_vector(slopes);
-    const Vector<double> offset = device_vector(offsets);
-    const Vector<double> input = device_vector({0.0, 0.0, 0.0, 0.0, 0.0});
-    const Vector<double> output("output", slopes.size());
-    PulayMixer mixer(slopes.size(), 3, 0.3);
+    const Waves waves;
+    const Vector<double> input = waves.density({});
+    const Vector<double> output = waves.density({0.01, 0.02, -0.01, 0.0, 0.03});
+    PulayMixer mixer(waves.grid, {.history = 3});
 
     AllocationCounter counter;
-    for (int iteration = 0; iteration < 6; ++iteration) {
-        compute_output(slope, offset, input, output);
-        mixer.mix(input, output);
-    }
+    for (int iteration = 0; iteration < 6; ++iteration) mixer.mix(input, output);
     REQUIRE(counter.allocations() == 0);
     REQUIRE(counter.deep_copies() == 0);
+}
+
+TEST_CASE("mixing options that make no sense are refused", "[mixer]") {
+    const Waves waves;
+    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.history = 0}), std::invalid_argument);
+    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.history = -1}), std::invalid_argument);
+    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.step = 0}), std::invalid_argument);
+    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.damping_wave_vector = -1}), std::invalid_argument);
 }
 
 }  // namespace amped::mixer_test

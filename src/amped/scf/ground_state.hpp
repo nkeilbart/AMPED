@@ -37,6 +37,9 @@
 #include "amped/scf/occupations.hpp"
 
 #include <functional>
+#include <optional>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace amped {
@@ -44,8 +47,9 @@ namespace amped {
 struct ScfOptions {
     /// The loop ends when the input and output densities differ by less than
     /// this, as the integral of |n_out - n_in| divided by the number of
-    /// electrons.
-    double density_tolerance = 1e-7;
+    /// electrons. By default 1e-7 for bands in double precision and 1e-5 in single, whose
+    /// rounding keeps the density from settling much further.
+    std::optional<double> density_tolerance;
 
     int max_iterations = 60;
 
@@ -55,6 +59,7 @@ struct ScfOptions {
     int solver_passes = 1;
 
     ChebyshevOptions solver;
+    MixingOptions mixing;
 };
 
 /// What one iteration found.
@@ -63,7 +68,8 @@ struct ScfIteration {
     Energies energies;
     /// Integral of |n_out - n_in| per electron.
     double density_change = 0;
-    /// Root-mean-square residual of all bands, in hartree (see rayleigh_ritz).
+    /// Root-mean-square residual of all bands, in hartree (see rayleigh_ritz). The highest
+    /// empty bands converge last and dominate it.
     double band_residual = 0;
     /// Whether density_change is below the tolerance.
     bool converged = false;
@@ -120,12 +126,13 @@ public:
           output_density_("amped::GroundState::output_density", points_),
           hamiltonian_(system.basis, system.projectors, potential_, workspace, linear_algebra),
           solver_(hamiltonian_, workspace, linear_algebra, options.solver),
-          mixer_(points_) {
+          mixer_(system.density_grid, options.mixing) {
         local_pseudopotential(system.density_grid.basis(), system.atoms, system.pseudopotentials,
                               ion_potential_);
-        atomic_starting_density(system.density_grid, system.atoms, system.pseudopotentials,
-                                input_density_);
-        build_potential();
+        if (!(electrons_ > 0)) throw std::invalid_argument("GroundState: no electrons");
+        if (system.basis.grid() != system.density_grid.basis().grid()) {
+            throw std::invalid_argument("GroundState: the bands and the density need one grid");
+        }
     }
 
     /// Iterates to self-consistency, starting from the superposition of atomic
@@ -133,12 +140,19 @@ public:
     /// `eigenvalues`, indexed (band, k-point), their energies in hartree.
     /// `observer`, if given, is called after every iteration.
     ///
+    /// Ask for a few more bands than are occupied, or the loop may not converge. The
+    /// highest empty bands are not converged on return.
+    ///
     /// Returns the last iteration. Look at its `converged`: the loop also ends when the
     /// iterations run out.
     ScfIteration run(Block& psi, const Eigenvalues& eigenvalues, const Observer& observer = {}) {
+        require_matching(psi, eigenvalues);
         const VectorBatch<double> weights("amped::GroundState::weights", psi.extent(1),
                                           psi.extent(0));
         fill_lowest_bands(electrons_, system_.basis.kpoints(), weights);
+        atomic_starting_density(system_.density_grid, system_.atoms, system_.pseudopotentials,
+                                input_density_);
+        build_potential();
         fill_with_noise(psi);
         solver_.prepare(psi, eigenvalues);
         mixer_.reset();
@@ -161,6 +175,21 @@ public:
     [[nodiscard]] double electrons() const { return electrons_; }
 
 private:
+    [[nodiscard]] double density_tolerance() const {
+        return options_.density_tolerance.value_or(std::same_as<Real, float> ? 1e-5 : 1e-7);
+    }
+
+    void require_matching(const Block& psi, const Eigenvalues& eigenvalues) const {
+        const PlaneWaveBasis& basis = system_.basis;
+        if (std::cmp_not_equal(psi.extent(0), basis.kpoints().count()) ||
+            std::cmp_not_equal(psi.extent(2), basis.size())) {
+            throw std::invalid_argument("GroundState: the bands do not match the basis");
+        }
+        if (eigenvalues.extent(0) != psi.extent(1) || eigenvalues.extent(1) != psi.extent(0)) {
+            throw std::invalid_argument("GroundState: the eigenvalues do not match the bands");
+        }
+    }
+
     /// One iteration: steps 1 to 4 of the description at the top of the file.
     ScfIteration iterate(int solver_passes, const VectorBatch<double>& weights, Block& psi,
                          const Eigenvalues& eigenvalues) {
@@ -179,7 +208,7 @@ private:
         result.density_change = volume_per_point *
                                 sum_of_absolute_difference(output_density_, input_density_) /
                                 electrons_;
-        result.converged = result.density_change < options_.density_tolerance;
+        result.converged = result.density_change < density_tolerance();
 
         mixer_.mix(input_density_, output_density_);
         build_potential();

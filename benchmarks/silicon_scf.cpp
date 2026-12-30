@@ -26,7 +26,7 @@ constexpr double rydberg = 2.0;                   // per hartree
 constexpr double electronvolt = 27.211386245988;  // per hartree
 
 template <RealScalar Real>
-void run(const Silicon& silicon, const DensityGrid& density_grid, double density_tolerance) {
+void run(const Silicon& silicon, const DensityGrid& density_grid) {
     const char* name = std::same_as<Real, float> ? "single" : "double";
     WorkspaceShape shape;
     shape.bands = band_count;
@@ -43,9 +43,7 @@ void run(const Silicon& silicon, const DensityGrid& density_grid, double density
                                 .pseudopotentials = silicon.species,
                                 .projectors = silicon.projectors,
                                 .functional = xc::Functional::pbe};
-    ScfOptions options;
-    options.density_tolerance = density_tolerance;
-    GroundState<Real> state(system, workspace, linear_algebra, options);
+    GroundState<Real> state(system, workspace, linear_algebra);
 
     CoefficientBlock<Complex<Real>> psi("psi", 1, band_count, silicon.basis.size());
     VectorBatch<Real> eigenvalues("eigenvalues", band_count, 1);
@@ -94,7 +92,7 @@ int main(int argc, char* argv[]) {
         "pseudopotential: %s\n",
         ExecutionSpace::name(), silicon.atoms.count(), silicon.basis.size(), band_count,
         silicon.species[0].functional.c_str());
-    run<double>(silicon, density_grid, 1e-7);
-    run<float>(silicon, density_grid, 1e-5);
+    run<double>(silicon, density_grid);
+    run<float>(silicon, density_grid);
     return 0;
 }
