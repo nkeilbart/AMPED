@@ -9,7 +9,9 @@
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -133,8 +135,37 @@ struct Result {
     double first_energy = 0;
     double electrons_in_density = 0;
     std::vector<double> lowest_eigenvalues;
+    double deviation_from_orthonormal = 0;
     int allocations_after_second_iteration = 0;
+    std::vector<SolverPrecision> precisions;  ///< of each iteration
+
+    [[nodiscard]] long iterations_in(SolverPrecision precision) const {
+        return std::ranges::count(precisions, precision);
+    }
 };
+
+/// The largest deviation of the overlaps of the bands of the first k-point from the identity.
+template <typename Real>
+double deviation_from_orthonormal(const CoefficientBlock<Complex<Real>>& psi) {
+    const auto host = host_copy(psi);
+    double largest = 0;
+    for (std::size_t a = 0; a < host.extent(1); ++a) {
+        for (std::size_t b = 0; b <= a; ++b) {
+            Complex<double> overlap = 0;
+            for (std::size_t g = 0; g < host.extent(2); ++g) {
+                overlap += Complex<double>(Kokkos::conj(host(0, a, g)) * host(0, b, g));
+            }
+            largest = std::max(largest, Kokkos::abs(overlap - (a == b ? 1.0 : 0.0)));
+        }
+    }
+    return largest;
+}
+
+ScfOptions all_double() {
+    ScfOptions options;
+    options.first_precision = SolverPrecision::double_precision;
+    return options;
+}
 
 template <typename Real, typename ModelType>
 Result ground_state(const ModelType& model, const ScfOptions& options = {}) {
@@ -151,12 +182,14 @@ Result ground_state(const ModelType& model, const ScfOptions& options = {}) {
     result.last = state.run(psi, eigenvalues, [&](const ScfIteration& iteration) {
         if (iteration.number == 1) result.first_energy = iteration.energies.total();
         if (iteration.number == 2) counter.emplace();
+        result.precisions.push_back(iteration.precision);
     });
     if (counter) {
         result.allocations_after_second_iteration =
             static_cast<int>(counter->allocations() + counter->deep_copies());
     }
 
+    result.deviation_from_orthonormal = deviation_from_orthonormal(psi);
     const auto density = host_copy(state.density());
     for (std::size_t i = 0; i < density.extent(0); ++i) result.electrons_in_density += density(i);
     result.electrons_in_density *= model.density_grid.volume_per_point();
@@ -271,6 +304,87 @@ TEST_CASE("single precision bands give the energy of double to single accuracy",
             Approx(in_double.last.energies.total()).epsilon(1e-5));
 }
 
+TEST_CASE("mixed precision gives the ground state of double precision", "[scf][precision]") {
+    const Model model;
+    const Result reference = ground_state<double>(model, all_double());
+    REQUIRE(reference.iterations_in(SolverPrecision::double_precision) == reference.last.number);
+
+    for (const SolverPrecision first :
+         {SolverPrecision::single_precision, SolverPrecision::single_precision_filter}) {
+        ScfOptions options;
+        options.first_precision = first;
+        const Result result = ground_state<double>(model, options);
+        CAPTURE(result.last.number, reference.last.number);
+        REQUIRE(result.last.converged);
+        REQUIRE(result.precisions.front() == first);
+        REQUIRE(result.precisions.back() != SolverPrecision::single_precision);
+        REQUIRE(result.last.energies.total() ==
+                Approx(reference.last.energies.total()).epsilon(1e-10));
+        REQUIRE(result.electrons_in_density == Approx(8.0).epsilon(1e-10));
+        REQUIRE(result.deviation_from_orthonormal < 1e-12);
+        for (int band = 0; band < 4; ++band) {
+            REQUIRE(result.lowest_eigenvalues[band] ==
+                    Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
+        }
+    }
+}
+
+TEST_CASE("mixed precision reaches what only double precision can", "[scf][precision]") {
+    const Model model;
+    ScfOptions options;
+    options.density_tolerance = 1e-11;
+    const Result result = ground_state<double>(model, options);
+    CAPTURE(result.last.number, result.last.density_change);
+    REQUIRE(result.last.converged);
+    // The precision only ever goes up, through all three steps.
+    REQUIRE(std::ranges::is_sorted(result.precisions));
+    REQUIRE(result.iterations_in(SolverPrecision::single_precision) > 2);
+    REQUIRE(result.iterations_in(SolverPrecision::single_precision_filter) > 0);
+    REQUIRE(result.iterations_in(SolverPrecision::double_precision) > 0);
+}
+
+TEST_CASE("a loose tolerance is still confirmed in double precision", "[scf][precision]") {
+    const Model model;
+    ScfOptions options;
+    options.density_tolerance = 1e-2;
+    const Result result = ground_state<double>(model, options);
+    REQUIRE(result.last.converged);
+    REQUIRE(result.iterations_in(SolverPrecision::single_precision_filter) == 1);
+    // Rounding would let single precision go on for much longer.
+    REQUIRE(result.last.number < 12);
+}
+
+TEST_CASE("a loop that ends in single precision returns bands in double", "[scf][precision]") {
+    const Model model;
+    ScfOptions options;
+    options.max_iterations = 2;
+    const Result result = ground_state<double>(model, options);
+    REQUIRE(result.last.number == 2);
+    REQUIRE_FALSE(result.last.converged);
+    REQUIRE(result.last.precision == SolverPrecision::single_precision);
+    REQUIRE(result.deviation_from_orthonormal < 1e-12);
+
+    // One iteration more in double precision would start from here.
+    options.first_precision = SolverPrecision::double_precision;
+    const Result reference = ground_state<double>(model, options);
+    REQUIRE(result.last.energies.total() == Approx(reference.last.energies.total()).epsilon(1e-5));
+}
+
+TEST_CASE("the same object can run twice", "[scf][precision]") {
+    const Model model;
+    Workspace<double> workspace(workspace_shape(model));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model));
+    GroundState<double> state(model.system, workspace, linear_algebra);
+    CoefficientBlock<Complex<double>> psi("psi", model.kpoints.count(), model.band_count,
+                                          model.basis.size());
+    const VectorBatch<double> eigenvalues("eigenvalues", model.band_count, model.kpoints.count());
+    const ScfIteration first = state.run(psi, eigenvalues);
+    const ScfIteration second = state.run(psi, eigenvalues);
+    REQUIRE(second.converged);
+    REQUIRE(second.number == first.number);
+    REQUIRE(second.energies.total() == Approx(first.energies.total()).epsilon(1e-12));
+}
+
 TEST_CASE("the loop converges in a long cell with a small gap", "[scf]") {
     // Three copies of the cell, 25 bohr. Its gap is 0.2 eV, and charge moves easily from one
     // end to the other. Mixing that treats all wavelengths alike does not converge here.
@@ -354,14 +468,18 @@ TEST_CASE("bands that do not match the basis are refused", "[scf]") {
 }
 
 TEMPLATE_TEST_CASE("iterations do not allocate or copy", "[scf]", float, double) {
+    // Enough of them to go through every precision.
     const Model model;
     ScfOptions options;
-    options.max_iterations = 5;
+    options.max_iterations = 40;
     options.density_tolerance = 0;
     const Result result = ground_state<TestType>(model, options);
 
-    REQUIRE(result.last.number == 5);
+    REQUIRE(result.last.number == 40);
     REQUIRE_FALSE(result.last.converged);
+    REQUIRE(result.last.precision ==
+            (std::same_as<TestType, float> ? SolverPrecision::single_precision
+                                           : SolverPrecision::double_precision));
     REQUIRE(result.allocations_after_second_iteration == 0);
 }
 

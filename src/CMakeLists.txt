@@ -69,7 +69,8 @@ add_library(
   amped/energy/ewald.cpp
   amped/scf/damping.cpp
   amped/scf/mixer.cpp
-  amped/scf/mixing_coefficients.cpp)
+  amped/scf/mixing_coefficients.cpp
+  amped/scf/precision_switch.cpp)
 target_link_libraries(amped_ground_state PUBLIC amped_density amped_eigensolver amped_symmetry)
 
 # Unit tests sit next to the code they test, as <name>.test.cpp.
@@ -107,6 +108,7 @@ if(AMPED_BUILD_TESTS)
     amped/scf/mixer.test.cpp
     amped/scf/mixing_coefficients.test.cpp
     amped/scf/occupations.test.cpp
+    amped/scf/precision_switch.test.cpp
     amped/symmetry/density_symmetrizer.test.cpp
     amped/symmetry/irreducible_kpoints.test.cpp
     amped/symmetry/operations.test.cpp
