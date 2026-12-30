@@ -84,7 +84,8 @@ public:
     void add_real_part(int field, double factor, const Vector<double>& values) const;
 
     /// From real-space values in fields 0 ... count - 1 to their coefficients
-    /// f(G). Coefficients beyond the cutoff are dropped.
+    /// f(G). Coefficients beyond the cutoff are dropped. The fields then hold all the
+    /// coefficients that fit on the grid, times the number of grid points.
     void to_reciprocal(int count) const;
 
     /// From coefficients 0 ... count - 1 to real-space values in the fields.

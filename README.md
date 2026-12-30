@@ -23,7 +23,8 @@ no input file or program yet. There so far:
 - the Hamiltonian, applied to all bands at all k-points,
 - the Chebyshev eigensolver,
 - the density, and the Hartree and exchange-correlation potentials (LDA and PBE),
-- the self-consistent loop with the total energy.
+- the self-consistent loop with the total energy,
+- symmetry: the operations of the crystal, and fewer k-points because of them.
 
 The design and the build order are in [docs/design.md](docs/design.md), timings in
 [docs/performance.md](docs/performance.md).
@@ -79,6 +80,7 @@ sphinx-build -W --keep-going docs build-docs
 | `src/amped/potential/` | The Hartree and exchange-correlation potentials on the grid |
 | `src/amped/pseudopotential/` | The local potential on the grid and the projectors on plane waves |
 | `src/amped/pseudopotential_reader/` | Reader for pseudopotential files (UPF); needs only the C++ standard library |
+| `src/amped/symmetry/` | Symmetry operations, irreducible k-points and the symmetrized density |
 | `src/amped/scf/` | The self-consistent loop, density mixing and occupations |
 | `src/amped/xc/` | Exchange-correlation functionals; needs only the C++ standard library |
 | `src/amped/testing/` | Test entry point and shared test helpers |

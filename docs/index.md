@@ -11,7 +11,8 @@ with it. The source is on [GitHub](https://github.com/nkeilbart/AMPED).
   [pseudopotentials](theory/pseudopotentials.md),
   [the Hamiltonian](theory/hamiltonian.md), [the eigensolver](theory/eigensolver.md),
   [the density and its potentials](theory/density.md),
-  [self-consistency and the total energy](theory/self_consistency.md)
+  [self-consistency and the total energy](theory/self_consistency.md),
+  [symmetry](theory/symmetry.md)
 - **Evidence:** [comparisons with other codes](validation.md),
   [measured performance](performance.md)
 - **Development:** [design](design.md)
@@ -33,6 +34,7 @@ theory/hamiltonian
 theory/eigensolver
 theory/density
 theory/self_consistency
+theory/symmetry
 ```
 
 ```{toctree}

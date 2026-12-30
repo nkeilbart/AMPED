@@ -3,6 +3,7 @@
 
 #include "amped/device/allocation_counter.hpp"
 #include "amped/pseudopotential/testing.hpp"
+#include "amped/symmetry/irreducible_kpoints.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_template_test_macros.hpp>
@@ -20,11 +21,10 @@ using Catch::Approx;
 
 namespace {
 
-/// A model atom with four valence electrons: the potential of a Gaussian
+/// A model atom with `charge` valence electrons: the potential of a Gaussian
 /// charge, -Z erf(r / (sqrt(2) w)) / r, one s projector, and a Gaussian
 /// atomic density.
-Pseudopotential model_atom() {
-    const double charge = 4.0;
+Pseudopotential model_atom(double charge = 4.0) {
     const double width = 0.6;
     Pseudopotential p = testing::empty_pseudopotential(12.0, 2401);
     p.valence_charge = charge;
@@ -76,22 +76,57 @@ struct Model {
         }
         return {std::vector<int>(fractional.size(), 0), fractional};
     }
-
-    [[nodiscard]] WorkspaceShape workspace_shape() const {
-        WorkspaceShape result;
-        result.kpoints = kpoints.count();
-        result.bands = band_count;
-        result.coefficients = basis.size();
-        result.grid = shape;
-        result.fft_bands = 4;
-        result.projectors = projectors.count();
-        return result;
-    }
-
-    [[nodiscard]] LinearAlgebraShape linear_algebra_shape() const {
-        return {.max_dimension = band_count, .max_matrices = kpoints.count()};
-    }
 };
+
+/// Two model atoms in the diamond structure with a 2 x 2 x 2 grid of k-points: either all
+/// eight, or the three that symmetry leaves, with the density symmetrized. Each atom has two
+/// electrons. They fill two bands that are separate from the higher ones at every k-point: a
+/// partly filled set of degenerate bands would not keep the symmetry.
+struct Diamond {
+    static constexpr double cutoff = 8.0;
+
+    bool symmetric;
+    double shift;  ///< of the second atom along the first axis, in fractional coordinates
+    int band_count = 8;
+    Cell cell{{{{0.0, 5.1, 5.1}, {5.1, 0.0, 5.1}, {5.1, 5.1, 0.0}}}};
+    Atoms atoms{{0, 0}, {{0.0, 0.0, 0.0}, {0.25 + shift, 0.25, 0.25}}};
+    std::vector<SymmetryOperation> operations =
+        symmetric ? find_symmetries(cell, atoms) : std::vector<SymmetryOperation>(1);
+    GridShape shape = fft_grid_for(cell, 4 * cutoff);
+    KPoints kpoints = irreducible_kpoints(monkhorst_pack({2, 2, 2}), operations, symmetric);
+    PlaneWaveBasis basis{cell, shape, kpoints, cutoff};
+    DensityGrid density_grid{cell, shape, 4 * cutoff};
+    std::vector<Pseudopotential> species{model_atom(2.0)};
+    NonlocalProjectors projectors{basis, atoms, species};
+    DensitySymmetrizer symmetrizer{density_grid, operations};
+    PhysicalSystem system{.basis = basis,
+                          .density_grid = density_grid,
+                          .atoms = atoms,
+                          .pseudopotentials = species,
+                          .projectors = projectors,
+                          .functional = xc::Functional::pbe,
+                          .symmetrizer = symmetric ? &symmetrizer : nullptr};
+
+    explicit Diamond(bool use_symmetry, double shift_of_atom = 0)
+        : symmetric(use_symmetry), shift(shift_of_atom) {}
+};
+
+template <typename ModelType>
+WorkspaceShape workspace_shape(const ModelType& model) {
+    WorkspaceShape result;
+    result.kpoints = model.kpoints.count();
+    result.bands = model.band_count;
+    result.coefficients = model.basis.size();
+    result.grid = model.shape;
+    result.fft_bands = 4;
+    result.projectors = model.projectors.count();
+    return result;
+}
+
+template <typename ModelType>
+LinearAlgebraShape linear_algebra_shape(const ModelType& model) {
+    return {.max_dimension = model.band_count, .max_matrices = model.kpoints.count()};
+}
 
 struct Result {
     ScfIteration last;
@@ -101,10 +136,10 @@ struct Result {
     int allocations_after_second_iteration = 0;
 };
 
-template <typename Real>
-Result ground_state(const Model& model, const ScfOptions& options = {}) {
-    Workspace<Real> workspace(model.workspace_shape());
-    LinearAlgebra linear_algebra(model.linear_algebra_shape());
+template <typename Real, typename ModelType>
+Result ground_state(const ModelType& model, const ScfOptions& options = {}) {
+    Workspace<Real> workspace(workspace_shape(model));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model));
     GroundState<Real> state(model.system, workspace, linear_algebra, options);
 
     CoefficientBlock<Complex<Real>> psi("psi", model.kpoints.count(), model.band_count,
@@ -167,6 +202,48 @@ TEST_CASE("the converged energy does not depend on the path taken", "[scf]") {
     }
 }
 
+TEST_CASE("an irreducible set of k-points gives the energy of the full grid", "[scf]") {
+    const Diamond full(false);
+    const Diamond reduced(true);
+    REQUIRE(full.kpoints.count() == 8);
+    REQUIRE(reduced.kpoints.count() == 3);
+
+    const Result reference = ground_state<double>(full);
+    const Result result = ground_state<double>(reduced);
+    REQUIRE(reference.last.converged);
+    REQUIRE(result.last.converged);
+    REQUIRE(result.last.energies.total() == Approx(reference.last.energies.total()).margin(1e-9));
+    REQUIRE(result.last.energies.hartree == Approx(reference.last.energies.hartree).margin(1e-6));
+    REQUIRE(result.electrons_in_density == Approx(4.0).epsilon(1e-10));
+    // Both lists of k-points start with Gamma.
+    for (int band = 0; band < 2; ++band) {
+        REQUIRE(result.lowest_eigenvalues[band] ==
+                Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
+    }
+}
+
+TEST_CASE("a crystal that is nearly symmetric keeps its energy with reduced k-points", "[scf]") {
+    // Atoms that are off by less than the tolerance of 1e-5, and by about that much.
+    for (const double shift : {0.4e-5, 0.8e-5}) {
+        const Result reference = ground_state<double>(Diamond(false, shift));
+        const Result result = ground_state<double>(Diamond(true, shift));
+        REQUIRE(result.last.converged);
+        REQUIRE(result.last.energies.total() ==
+                Approx(reference.last.energies.total()).margin(1e-8));
+    }
+}
+
+TEST_CASE("a symmetrizer for another density grid is refused", "[scf]") {
+    const Diamond model(true);
+    const Diamond other(true);
+    PhysicalSystem system = model.system;
+    system.symmetrizer = &other.symmetrizer;
+    Workspace<double> workspace(workspace_shape(model));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model));
+    REQUIRE_THROWS_AS(GroundState<double>(system, workspace, linear_algebra),
+                      std::invalid_argument);
+}
+
 TEST_CASE("the converged energy does not depend on the mixing", "[scf]") {
     const Model model;
     const double reference = ground_state<double>(model).last.energies.total();
@@ -225,8 +302,8 @@ double expectation(const CoefficientBlock<Complex<double>>& psi,
 
 TEST_CASE("the parts of the energy agree with a direct calculation", "[scf]") {
     const Model model;
-    Workspace<double> workspace(model.workspace_shape());
-    LinearAlgebra linear_algebra(model.linear_algebra_shape());
+    Workspace<double> workspace(workspace_shape(model));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model));
     GroundState<double> state(model.system, workspace, linear_algebra);
     CoefficientBlock<Complex<double>> psi("psi", model.kpoints.count(), model.band_count,
                                           model.basis.size());
@@ -264,8 +341,8 @@ TEST_CASE("each ion has the charge of its species", "[scf]") {
 
 TEST_CASE("bands that do not match the basis are refused", "[scf]") {
     const Model model;
-    Workspace<double> workspace(model.workspace_shape());
-    LinearAlgebra linear_algebra(model.linear_algebra_shape());
+    Workspace<double> workspace(workspace_shape(model));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model));
     GroundState<double> state(model.system, workspace, linear_algebra);
     const VectorBatch<double> eigenvalues("eigenvalues", model.band_count, model.kpoints.count());
     CoefficientBlock<Complex<double>> extra_kpoint("psi", model.kpoints.count() + 1,

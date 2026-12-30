@@ -99,10 +99,11 @@ Modules depend only on those above them:
 4. **Hamiltonian:** kinetic, local and nonlocal terms, applied to a block of bands.
 5. **Eigensolvers.**
 6. **Density, potentials and energies.**
-7. **SCF loop,** including mixing and the change of precision.
-8. **Forces and stress.**
-9. **Geometry:** relaxation of atoms and cell, molecular dynamics.
-10. **Input, output, Python interface.**
+7. **Symmetry** of the crystal, the k-points and the density.
+8. **SCF loop,** including mixing and the change of precision.
+9. **Forces and stress.**
+10. **Geometry:** relaxation of atoms and cell, molecular dynamics.
+11. **Input, output, Python interface.**
 
 Some modules are written to stand alone, so that other codes can use them: the
 pseudopotential file reader and the exchange-correlation functionals need only
@@ -157,7 +158,7 @@ so far; ultrasoft and PAW are planned.
 | Step | Content |
 |---|---|
 | 1 | Device layer, workspace, allocation test (done) |
-| 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), local potential and projectors (done), batched kernel (done), Chebyshev solver (done), density and potentials (done), self-consistent loop (done), symmetry |
+| 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), local potential and projectors (done), batched kernel (done), Chebyshev solver (done), density and potentials (done), self-consistent loop (done), symmetry (done) |
 | 3 | Forces, stress, collinear spin, metals, relaxation of atoms and cell |
 | 4 | Mixed precision, gamma-point calculations, real-space projectors |
 | 5 | Ultrasoft, then PAW |

@@ -35,6 +35,7 @@
 #include "amped/pseudopotential/local_potential.hpp"
 #include "amped/scf/mixer.hpp"
 #include "amped/scf/occupations.hpp"
+#include "amped/symmetry/density_symmetrizer.hpp"
 
 #include <functional>
 #include <optional>
@@ -87,6 +88,10 @@ struct PhysicalSystem {
     const std::vector<Pseudopotential>& pseudopotentials;
     const NonlocalProjectors& projectors;
     xc::Functional functional;
+    /// Set when the k-points were reduced by symmetry: the density of the bands is then given
+    /// the symmetry of the crystal (symmetry/density_symmetrizer.hpp). Must outlive the
+    /// calculation.
+    const DensitySymmetrizer* symmetrizer = nullptr;
 };
 
 namespace detail {
@@ -140,6 +145,9 @@ public:
             system.basis.cell().lattice_vectors() != density_basis.cell().lattice_vectors()) {
             throw std::invalid_argument(
                 "GroundState: the bands and the density need the same cell and grid");
+        }
+        if (system.symmetrizer != nullptr && &system.symmetrizer->grid() != &system.density_grid) {
+            throw std::invalid_argument("GroundState: the symmetrizer is for another density grid");
         }
     }
 
@@ -211,6 +219,7 @@ private:
             density_of(system_.basis, hamiltonian_.fft(), psi, weights, grid.view(),
                        output_density_);
         }
+        if (system_.symmetrizer != nullptr) system_.symmetrizer->symmetrize(output_density_);
         const double volume_per_point = system_.density_grid.volume_per_point();
         result.energies = energies_of_output(band_energy(weights, eigenvalues));
         result.density_change = volume_per_point *
