@@ -14,8 +14,8 @@ using Catch::Approx;
 
 namespace {
 
-/// The default splitting parameter of ewald_energy.
-double default_eta(const Cell& cell) {
+/// A splitting parameter that balances the two sums for a few atoms.
+double balanced_eta(const Cell& cell) {
     return std::sqrt(std::numbers::pi) / std::cbrt(cell.volume());
 }
 
@@ -51,9 +51,18 @@ TEST_CASE("the Ewald energy does not depend on how the sum is split", "[ewald]")
     const double energy = ewald_energy(cell, atoms, charges);
     REQUIRE(energy < 0);
     for (const double factor : {0.6, 1.7}) {
-        REQUIRE(ewald_energy(cell, atoms, charges, factor * default_eta(cell)) ==
+        REQUIRE(ewald_energy(cell, atoms, charges, factor * balanced_eta(cell)) ==
                 Approx(energy).epsilon(1e-11));
     }
+}
+
+TEST_CASE("a cubic lattice of equal charges has its known energy", "[ewald]") {
+    // Point charges in a uniform background: -2.837297479 Z^2 / (2 L) per ion.
+    const double edge = 6.0;
+    const Cell cell({{{edge, 0, 0}, {0, edge, 0}, {0, 0, edge}}});
+    const Atoms atoms({0}, {{0.3, 0.1, 0.2}});
+    REQUIRE(ewald_energy(cell, atoms, {3.0}) ==
+            Approx(-2.837297479 * 9 / (2 * edge)).epsilon(1e-9));
 }
 
 TEST_CASE("moving an ion by a lattice vector changes nothing", "[ewald]") {
@@ -61,9 +70,11 @@ TEST_CASE("moving an ion by a lattice vector changes nothing", "[ewald]") {
     const std::vector<double> charges = {3, 5};
     const Atoms atoms({0, 1}, {{0.1, 0.2, 0.3}, {0.6, 0.55, 0.8}});
     const Atoms moved({0, 1}, {{1.1, -0.8, 0.3}, {0.6, 0.55, 1.8}});
+    const Atoms far_apart({0, 1}, {{10.1, 0.2, -6.7}, {0.6, -7.45, 0.8}});
 
-    REQUIRE(ewald_energy(cell, moved, charges) ==
-            Approx(ewald_energy(cell, atoms, charges)).epsilon(1e-11));
+    const double energy = ewald_energy(cell, atoms, charges);
+    REQUIRE(ewald_energy(cell, moved, charges) == Approx(energy).epsilon(1e-11));
+    REQUIRE(ewald_energy(cell, far_apart, charges) == Approx(energy).epsilon(1e-11));
 }
 
 TEST_CASE("the Ewald energy needs one charge per atom", "[ewald]") {

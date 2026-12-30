@@ -14,17 +14,28 @@ namespace {
 /// 1e-17, below the rounding of a double.
 constexpr double reach = 6.3;
 
-/// For each of three vectors `rows`, how many multiples are needed so that
-/// every combination shorter than `radius` is included. `duals` are the
-/// vectors d_i with rows_i . d_j = 2 pi delta_ij: the planes spanned by the
-/// other two rows are 2 pi / |d_i| apart.
-std::array<int, 3> multiples_within(double radius, const Matrix3& duals) {
+/// The largest |n_i| among all n1 r1 + n2 r2 + n3 r3 shorter than `radius`, where the r_i
+/// are the rows of a matrix and each n_i is a whole number plus an offset of at most
+/// `largest_offset`. `duals` are the vectors d_i with r_i . d_j = 2 pi delta_ij: the
+/// planes spanned by the other two rows are 2 pi / |d_i| apart.
+std::array<int, 3> multiples_within(double radius, const Matrix3& duals, double largest_offset) {
     std::array<int, 3> count{};
     for (int axis = 0; axis < 3; ++axis) {
         const double spacing = 2 * std::numbers::pi / norm(duals[axis]);
-        count[axis] = static_cast<int>(std::ceil(radius / spacing)) + 1;
+        count[axis] = static_cast<int>(std::floor(radius / spacing + largest_offset + 1e-9));
     }
     return count;
+}
+
+/// The fractional separation of `a` from the nearest periodic image of `b` along each
+/// lattice vector: components between -1/2 and 1/2.
+Vector3 nearest_image(const Vector3& a, const Vector3& b) {
+    Vector3 separation{};
+    for (int axis = 0; axis < 3; ++axis) {
+        separation[axis] = a[axis] - b[axis];
+        separation[axis] -= std::round(separation[axis]);
+    }
+    return separation;
 }
 
 /// Calls visit(n) for every integer triple n with |n_i| <= count_i.
@@ -46,18 +57,15 @@ double real_space_sum(const Cell& cell, const Atoms& atoms, const std::vector<do
                       double eta) {
     const Matrix3& lattice = cell.lattice_vectors();
     const double radius = reach / eta;
-    // Fractional coordinates may differ by up to one cell, which the extra
-    // multiple in multiples_within covers.
-    const auto count = multiples_within(radius, cell.reciprocal_vectors());
+    const auto count = multiples_within(radius, cell.reciprocal_vectors(), 0.5);
     double sum = 0;
     for (int i = 0; i < atoms.count(); ++i) {
         for (int j = 0; j <= i; ++j) {
             const double weight = (i == j ? 0.5 : 1.0) * charges[i] * charges[j];
-            const Vector3& a = atoms.fractional()[i];
-            const Vector3& b = atoms.fractional()[j];
+            const Vector3 f = nearest_image(atoms.fractional()[i], atoms.fractional()[j]);
             for_each_triple(count, [&](const Vector3& n) {
-                const Vector3 separation = combination(
-                    {a[0] - b[0] + n[0], a[1] - b[1] + n[1], a[2] - b[2] + n[2]}, lattice);
+                const Vector3 separation =
+                    combination({f[0] + n[0], f[1] + n[1], f[2] + n[2]}, lattice);
                 const double distance = norm(separation);
                 if (distance > radius) return;
                 if (distance < 1e-8) {
@@ -75,7 +83,7 @@ double real_space_sum(const Cell& cell, const Atoms& atoms, const std::vector<do
 double reciprocal_space_sum(const Cell& cell, const Atoms& atoms,
                             const std::vector<double>& charges, double eta) {
     const double radius = 2 * eta * reach;
-    const auto count = multiples_within(radius, cell.lattice_vectors());
+    const auto count = multiples_within(radius, cell.lattice_vectors(), 0);
     double sum = 0;
     for_each_triple(count, [&](const Vector3& m) {
         const Vector3 g = cell.wave_vector(m);
@@ -103,9 +111,12 @@ double ewald_energy(const Cell& cell, const Atoms& atoms, const std::vector<doub
     if (charges.size() != atoms.fractional().size()) {
         throw std::invalid_argument("ewald_energy: one charge per atom is needed");
     }
-    // Real space then reaches about 3.5 cell edges and reciprocal space about
-    // as many reciprocal lattice vectors.
-    if (eta <= 0) eta = std::sqrt(std::numbers::pi) / std::cbrt(cell.volume());
+    // The real-space sum costs atoms^2 / eta^3 and the reciprocal one atoms * eta^3. With
+    // eta^3 proportional to sqrt(atoms) both grow as atoms^1.5.
+    if (eta <= 0) {
+        eta = std::sqrt(std::numbers::pi) *
+              std::cbrt(std::sqrt(static_cast<double>(atoms.count())) / cell.volume());
+    }
 
     double total = 0;
     double squares = 0;
