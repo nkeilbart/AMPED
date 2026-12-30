@@ -153,6 +153,22 @@ bool XmlElement::flag(std::string_view name) const {
          "', neither true nor false");
 }
 
+std::string without_comments(std::string_view text) {
+    constexpr std::string_view opening = "<!--";
+    constexpr std::string_view closing = "-->";
+    std::string result;
+    result.reserve(text.size());
+    while (true) {
+        const std::size_t start = text.find(opening);
+        result += text.substr(0, start);
+        if (start == std::string_view::npos) return result;
+
+        const std::size_t end = text.find(closing, start + opening.size());
+        if (end == std::string_view::npos) fail("a comment is not closed");
+        text.remove_prefix(end + closing.size());
+    }
+}
+
 std::optional<XmlElement> find_element(std::string_view text, std::string_view name) {
     const std::size_t start = find_opening(text, name);
     if (start == std::string_view::npos) return std::nullopt;

@@ -71,6 +71,12 @@ TEST_CASE("logical values are read in every spelling of Fortran", "[pseudopotent
     REQUIRE_THROWS_AS(require_element("<A x=\"yes\"/>", "A").flag("x"), std::runtime_error);
 }
 
+TEST_CASE("comments are taken out", "[pseudopotential][xml]") {
+    REQUIRE(without_comments("a<!-- <B> -->c<!---->d") == "acd");
+    REQUIRE(without_comments("no comment") == "no comment");
+    REQUIRE_THROWS_AS(without_comments("a <!-- b"), std::runtime_error);
+}
+
 TEST_CASE("missing and malformed input is reported", "[pseudopotential][xml]") {
     REQUIRE_FALSE(find_element("<A></A>", "B").has_value());
     REQUIRE_THROWS_AS(require_element("<A></A>", "B"), std::runtime_error);

@@ -4,15 +4,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstddef>
 #include <cstdlib>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace amped::upf_test {
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 
 /// A complete, tiny UPF file with five mesh points and two projectors. The
@@ -93,23 +94,54 @@ TEST_CASE("a purely local pseudopotential has no projectors", "[pseudopotential]
     REQUIRE(p.coupling.empty());
 }
 
-TEST_CASE("unsupported and malformed files are rejected", "[pseudopotential][upf]") {
-    REQUIRE_THROWS_AS(parse_upf("not a pseudopotential"), std::runtime_error);
-    REQUIRE_THROWS_AS(parse_upf(small_upf("1.0")), std::runtime_error);
-    REQUIRE_THROWS_AS(parse_upf(small_upf("2.0.1", "T")), std::runtime_error);
-    REQUIRE_THROWS_AS(read_upf("/no/such/file.upf"), std::runtime_error);
+TEST_CASE("disabled elements and a late description are ignored", "[pseudopotential][upf]") {
+    const std::string disabled =
+        with(small_upf(), "<PP_DIJ", "<!-- <PP_DIJ> 9 9 9 9 </PP_DIJ> --> <PP_DIJ");
+    REQUIRE(parse_upf(disabled).coupling == parse_upf(small_upf()).coupling);
+
+    const std::string info = "<PP_INFO> Made up for a test. </PP_INFO>";
+    const std::string late = with(with(small_upf(), info, ""), "<PP_MESH>", info + "<PP_MESH>");
+    REQUIRE(parse_upf(late).element == "Si");
+}
+
+TEST_CASE("unsupported files are rejected", "[pseudopotential][upf]") {
+    REQUIRE_THROWS_WITH(parse_upf("not a pseudopotential"), ContainsSubstring("version 2"));
+    REQUIRE_THROWS_WITH(parse_upf(small_upf("1.0")), ContainsSubstring("version 2"));
+    REQUIRE_THROWS_WITH(read_upf("/no/such/file.upf"), ContainsSubstring("/no/such/file.upf"));
 
     const auto rejects = [](const std::string& from, const std::string& to) {
-        REQUIRE_THROWS_AS(parse_upf(with(small_upf(), from, to)), std::runtime_error);
+        REQUIRE_THROWS_WITH(parse_upf(with(small_upf(), from, to)),
+                            ContainsSubstring("not supported") || ContainsSubstring("only norm"));
     };
+    rejects("is_paw=\"F\"", "is_paw=\"T\"");
     rejects("is_ultrasoft=\"F\"", "is_ultrasoft=\".true.\"");
-    rejects("has_so=\"F\"", "has_so=\"T\"");
     rejects("is_coulomb=\"F\"", "is_coulomb=\"T\"");
-    rejects("-8.0 ", "");                   // one value too few
-    rejects("3.0 0.0", "3.0");              // a coupling is missing
-    rejects("0.0 0.1 0.2", "0.0 0.2 0.1");  // the mesh does not increase
-    rejects("number_of_proj=\"2\"", "number_of_proj=\"3\"");
-    rejects("</PP_RHOATOM>", "");
+    rejects("has_so=\"F\"", "has_so=\"T\"");
+    rejects(R"(pseudo_type="NC" is_ultrasoft="F")", R"(pseudo_type="US")");  // no flag
+}
+
+TEST_CASE("a file that contradicts itself is rejected", "[pseudopotential][upf]") {
+    const auto rejects = [](const std::string& from, const std::string& to,
+                            const std::string& reason) {
+        CAPTURE(from, to);
+        REQUIRE_THROWS_WITH(parse_upf(with(small_upf(), from, to)), ContainsSubstring(reason));
+    };
+    rejects("z_valence=\"    4.00\"", "z_valence=\"0\"", "valence charge");
+    rejects("mesh_size=\"5\"", "mesh_size=\"7\"", "PP_R does not have");
+    rejects("0.0 0.1 0.2", "0.0 0.2 0.1", "does not increase");
+    rejects("0.0 0.1 0.2", "-0.1 0.1 0.2", "does not increase");
+    rejects("0.1 0.1 0.1 0.1 0.1", "0.1 0.1 0.1 0.1", "PP_RAB holds 4 numbers, not 5");
+    rejects("0.1 0.1 0.1 0.1 0.1", "0.1 0.1 0.1 0.1 -0.1", "negative integration weight");
+    rejects("-8.0 ", "", "PP_LOCAL holds 4 numbers, not 5");
+    rejects("-8.0 ", "******** ", "PP_LOCAL: ");
+    rejects("0.5 0.7 0.5", "0.5 0.7", "PP_BETA.2 holds 4 numbers, not 5");
+    rejects("angular_momentum=\"1\"", "angular_momentum=\"-1\"", "negative angular momentum");
+    rejects("3.0 0.0", "3.0", "PP_DIJ holds 3 numbers, not 4");
+    rejects("3.0 0.0", "3.0 7.0", "different angular momentum");
+    rejects("number_of_proj=\"2\"", "number_of_proj=\"3\"", "PP_BETA.3 is missing");
+    rejects("number_of_proj=\"2\"", "number_of_proj=\"1\"", "more projectors");
+    rejects("number_of_proj=\"2\"", "number_of_proj=\"-1\"", "number of projectors is negative");
+    rejects("</PP_RHOATOM>", "", "not closed");
 }
 
 TEST_CASE("a pseudopotential from ONCVPSP is read", "[pseudopotential][upf][files]") {

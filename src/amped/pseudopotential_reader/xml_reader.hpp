@@ -7,7 +7,8 @@
 //   <PP_HEADER element="Si" z_valence="4.0"/>
 //
 // It finds an element by name and hands back its attributes and body. It does
-// not handle comments, entities or namespaces, which these files do not need.
+// not handle entities or namespaces, which these files do not need. Comments have to be
+// taken out first, with without_comments.
 #pragma once
 
 #include <map>
@@ -38,6 +39,10 @@ struct XmlElement {
     /// throws if it is anything else.
     [[nodiscard]] bool flag(std::string_view name) const;
 };
+
+/// The text without its comments, <!-- ... -->. A comment may hold an element that
+/// someone has disabled. Throws std::runtime_error if one is not closed.
+std::string without_comments(std::string_view text);
 
 /// The first element called `name` in `text`, or nothing if there is none.
 /// Throws std::runtime_error if the element is not closed.

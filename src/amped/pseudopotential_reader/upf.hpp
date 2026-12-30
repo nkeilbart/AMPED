@@ -7,6 +7,9 @@
 // https://pseudopotentials.quantum-espresso.org/home/unified-pseudopotential-format. Files store
 // energies in rydberg; the reader converts to hartree. Only norm-conserving pseudopotentials
 // without spin-orbit coupling are accepted for now.
+//
+// The reader needs a standard library whose std::from_chars reads floating-point numbers:
+// that of GCC 11 or newer, or LLVM's from version 20 on.
 #pragma once
 
 #include "amped/pseudopotential_reader/pseudopotential.hpp"
