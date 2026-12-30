@@ -9,6 +9,8 @@
 
 #include "amped/device/types.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace amped::detail {
@@ -32,29 +34,46 @@ struct ProductShape {
     int count = 1;  ///< number of products, one per k-point
 };
 
+// Distances are read from the array and not computed from its extents: for a part of
+// a larger array, such as the corner of a matrix, they are larger. BLAS wants a
+// leading dimension of at least 1, also for an empty array.
+
+inline int at_least_one(std::size_t distance) {
+    return std::max(1, static_cast<int>(distance));
+}
+
 template <typename S>
 ColumnMajor<S> column_major(const DenseMatrix<S>& matrix) {
-    return {matrix.data(), static_cast<int>(matrix.extent(0)), 0};
+    return {matrix.data(), at_least_one(matrix.stride(1)), 0};
 }
 
 template <typename S>
 ColumnMajor<S> column_major(const DenseMatrixBatch<S>& matrices) {
-    const auto rows = static_cast<std::int64_t>(matrices.extent(0));
-    const auto columns = static_cast<std::int64_t>(matrices.extent(1));
-    return {matrices.data(), static_cast<int>(rows), rows * columns};
+    return {matrices.data(), at_least_one(matrices.stride(1)),
+            static_cast<std::int64_t>(matrices.stride(2))};
 }
 
 template <typename S>
 ColumnMajor<S> column_major(const BandBlock<S>& bands) {
-    return {bands.data(), static_cast<int>(bands.extent(1)), 0};
+    return {bands.data(), at_least_one(bands.stride(0)), 0};
 }
 
 template <typename S>
 ColumnMajor<S> column_major(const CoefficientBlock<S>& blocks) {
-    const auto bands = static_cast<std::int64_t>(blocks.extent(1));
-    const auto coefficients = static_cast<std::int64_t>(blocks.extent(2));
-    return {blocks.data(), static_cast<int>(coefficients), bands * coefficients};
+    return {blocks.data(), at_least_one(blocks.stride(1)),
+            static_cast<std::int64_t>(blocks.stride(0))};
 }
+
+template <typename ArrayType>
+int leading_dimension(const ArrayType& array) {
+    return column_major(array).leading_dimension;
+}
+
+/// What becomes of the numbers already in the result of a product.
+enum class Keep {
+    nothing,  ///< they are overwritten
+    result,   ///< the product is added to them
+};
 
 /// left^H * right for the bands of one k-point.
 template <typename S>

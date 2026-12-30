@@ -34,6 +34,9 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(Dependencies)
 
+# For our own code only: the dependencies are already set up.
+add_compile_options(-Wall -Wextra)
+
 if(AMPED_BUILD_TESTS)
   enable_testing()
 endif()

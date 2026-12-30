@@ -10,7 +10,9 @@
 //   });
 //
 // and is called once for every combination of indices, in no particular order.
-// The body may only capture arrays and plain values, by value.
+// The indices arrive as std::int64_t. A loop body may take them as int, as above,
+// where each index alone fits: use std::int64_t for a single loop over all points of
+// all bands. The body may only capture arrays and plain values, by value.
 #pragma once
 
 #include "amped/device/types.hpp"
@@ -134,10 +136,14 @@ Value max_over(const char* label, const Extents<Rank>& extent, const Kernel& ker
     return largest;
 }
 
-/// Sets every element of an array to `value`.
+/// Sets every element of an array to `value`. The array must be contiguous: part of
+/// a larger array, with gaps between its rows or columns, is refused.
 template <typename ArrayType>
 void fill(const char* label, const ArrayType& array,
           const std::type_identity_t<typename ArrayType::non_const_value_type>& value) {
+    if (!array.span_is_contiguous()) {
+        throw std::invalid_argument("fill: the array is not contiguous");
+    }
     auto* const elements = array.data();
     for_each(label, extents(array.size()), AMPED_KERNEL(std::int64_t i) { elements[i] = value; });
 }

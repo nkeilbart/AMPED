@@ -27,15 +27,11 @@ namespace {
 
 using detail::column_major;
 using detail::ColumnMajor;
+using detail::Keep;
+using detail::leading_dimension;
 using detail::ProductShape;
 
 using Bytes = Kokkos::View<std::byte*, MemorySpace>;
-
-/// What becomes of the numbers already in the result of a product.
-enum class Keep {
-    nothing,  ///< they are overwritten
-    result,   ///< the product is added to them
-};
 
 void check(cublasStatus_t status, const char* operation) {
     if (status != CUBLAS_STATUS_SUCCESS) {
@@ -108,26 +104,27 @@ cublasStatus_t solve_right_upper(cublasHandle_t blas, int rows, int columns,
 
 // Nor has cuSOLVER a type-generic batched Cholesky factorization. Each of these
 // factorizes `count` n x n matrices, given as an array of pointers to them.
-cusolverStatus_t factorize_each(cusolverDnHandle_t solver, int n, float** matrices, int* status,
-                                int count) {
-    return cusolverDnSpotrfBatched(solver, CUBLAS_FILL_MODE_UPPER, n, matrices, n, status, count);
+cusolverStatus_t factorize_each(cusolverDnHandle_t solver, int n, float** matrices, int lda,
+                                int* status, int count) {
+    return cusolverDnSpotrfBatched(solver, CUBLAS_FILL_MODE_UPPER, n, matrices, lda, status, count);
 }
 
-cusolverStatus_t factorize_each(cusolverDnHandle_t solver, int n, double** matrices, int* status,
-                                int count) {
-    return cusolverDnDpotrfBatched(solver, CUBLAS_FILL_MODE_UPPER, n, matrices, n, status, count);
+cusolverStatus_t factorize_each(cusolverDnHandle_t solver, int n, double** matrices, int lda,
+                                int* status, int count) {
+    return cusolverDnDpotrfBatched(solver, CUBLAS_FILL_MODE_UPPER, n, matrices, lda, status, count);
 }
 
 cusolverStatus_t factorize_each(cusolverDnHandle_t solver, int n, Complex<float>** matrices,
-                                int* status, int count) {
+                                int lda, int* status, int count) {
     return cusolverDnCpotrfBatched(solver, CUBLAS_FILL_MODE_UPPER, n,
-                                   reinterpret_cast<cuComplex**>(matrices), n, status, count);
+                                   reinterpret_cast<cuComplex**>(matrices), lda, status, count);
 }
 
 cusolverStatus_t factorize_each(cusolverDnHandle_t solver, int n, Complex<double>** matrices,
-                                int* status, int count) {
+                                int lda, int* status, int count) {
     return cusolverDnZpotrfBatched(solver, CUBLAS_FILL_MODE_UPPER, n,
-                                   reinterpret_cast<cuDoubleComplex**>(matrices), n, status, count);
+                                   reinterpret_cast<cuDoubleComplex**>(matrices), lda, status,
+                                   count);
 }
 
 // The kernels below are free functions because CUDA does not allow a device
@@ -259,14 +256,14 @@ void LinearAlgebra::Backend::reserve_solver_scratch(int n, int count) {
     matrix_pointers =
         Vector<std::uintptr_t>(uninitialized("amped::LinearAlgebra::pointers"), count);
 
-    // The scratch queries need real arrays to point at, so make the largest ones
-    // briefly. Complex double is the largest of the four scalar types.
-    const DenseMatrixBatch<Complex<double>> matrices(uninitialized("probe"), n, n, count);
-    const VectorBatch<double> eigenvalues(uninitialized("probe"), n, count);
+    // The scratch queries take pointers but read only the sizes: one matrix of the
+    // largest scalar type serves them all, also the query for a batch.
+    const DenseMatrix<Complex<double>> matrix(uninitialized("probe"), n, n);
+    const Vector<double> eigenvalues(uninitialized("probe"), n);
     std::size_t device_bytes = 0;
     std::size_t host_bytes = 0;
     const auto raise_for = [&]<Scalar S>(S /*type*/) {
-        raise_scratch_sizes<S>(n, count, matrices.data(), eigenvalues.data(), device_bytes,
+        raise_scratch_sizes<S>(n, count, matrix.data(), eigenvalues.data(), device_bytes,
                                host_bytes);
     };
     raise_for(float());
@@ -461,7 +458,7 @@ void LinearAlgebra::cholesky(DenseMatrix<S> matrix) {
     const int n = static_cast<int>(matrix.extent(0));
 
     check(cusolverDnXpotrf(backend.solver, backend.parameters, CUBLAS_FILL_MODE_UPPER, n,
-                           data_type<S>(), matrix.data(), n, data_type<S>(),
+                           data_type<S>(), matrix.data(), leading_dimension(matrix), data_type<S>(),
                            backend.device_scratch.data(), backend.device_scratch.size(),
                            backend.host_scratch.data(), backend.host_scratch.size(),
                            backend.status.data()),
@@ -479,7 +476,8 @@ void LinearAlgebra::cholesky_each(DenseMatrixBatch<S> matrices) {
 
     fill_matrix_pointers(backend.matrix_pointers, column_major(matrices), count);
     auto** const pointers = reinterpret_cast<S**>(backend.matrix_pointers.data());
-    check(factorize_each(backend.solver, n, pointers, backend.status.data(), count),
+    check(factorize_each(backend.solver, n, pointers, leading_dimension(matrices),
+                         backend.status.data(), count),
           "cholesky_each");
     backend.check_status(count, "Cholesky factorization");
 }
@@ -490,8 +488,8 @@ void LinearAlgebra::solve_upper_triangular(Input<DenseMatrix<const S>> factor, B
     const int coefficients = static_cast<int>(bands.extent(1));
     const int band_count = static_cast<int>(bands.extent(0));
 
-    check(solve_right_upper(backend_->blas, coefficients, band_count, factor.data(), band_count,
-                            bands.data(), coefficients),
+    check(solve_right_upper(backend_->blas, coefficients, band_count, factor.data(),
+                            leading_dimension(factor), bands.data(), leading_dimension(bands)),
           "solve_upper_triangular");
 }
 
@@ -502,9 +500,10 @@ void LinearAlgebra::invert_upper_triangular(DenseMatrix<S> factor) {
     const int n = static_cast<int>(factor.extent(0));
 
     check(cusolverDnXtrtri(backend.solver, CUBLAS_FILL_MODE_UPPER, CUBLAS_DIAG_NON_UNIT, n,
-                           data_type<S>(), factor.data(), n, backend.device_scratch.data(),
-                           backend.device_scratch.size(), backend.host_scratch.data(),
-                           backend.host_scratch.size(), backend.status.data()),
+                           data_type<S>(), factor.data(), leading_dimension(factor),
+                           backend.device_scratch.data(), backend.device_scratch.size(),
+                           backend.host_scratch.data(), backend.host_scratch.size(),
+                           backend.status.data()),
           "invert_upper_triangular");
     backend.check_status(1, "triangular inverse");
     clear_lower_triangle(factor);
@@ -517,11 +516,12 @@ void LinearAlgebra::hermitian_eigensolve(DenseMatrix<S> matrix, Vector<RealOf<S>
     detail::require_eigenvalues_fit("hermitian_eigensolve", matrix, eigenvalues);
     const int n = static_cast<int>(matrix.extent(0));
 
-    check(cusolverDnXsyevd(
-              backend.solver, backend.parameters, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_UPPER,
-              n, data_type<S>(), matrix.data(), n, data_type<RealOf<S>>(), eigenvalues.data(),
-              data_type<S>(), backend.device_scratch.data(), backend.device_scratch.size(),
-              backend.host_scratch.data(), backend.host_scratch.size(), backend.status.data()),
+    check(cusolverDnXsyevd(backend.solver, backend.parameters, CUSOLVER_EIG_MODE_VECTOR,
+                           CUBLAS_FILL_MODE_UPPER, n, data_type<S>(), matrix.data(),
+                           leading_dimension(matrix), data_type<RealOf<S>>(), eigenvalues.data(),
+                           data_type<S>(), backend.device_scratch.data(),
+                           backend.device_scratch.size(), backend.host_scratch.data(),
+                           backend.host_scratch.size(), backend.status.data()),
           "hermitian_eigensolve");
     backend.check_status(1, "Hermitian eigensolver");
 }
@@ -532,53 +532,22 @@ void LinearAlgebra::hermitian_eigensolve_each(DenseMatrixBatch<S> matrices,
     Backend& backend = *backend_;
     detail::require_square("hermitian_eigensolve_each", matrices, backend.max_dimension);
     detail::require_batch_fits("hermitian_eigensolve_each", matrices, backend.max_matrices);
+    detail::require_contiguous("hermitian_eigensolve_each", matrices);
+    detail::require_contiguous("hermitian_eigensolve_each", eigenvalues);
     detail::require_eigenvalues_fit("hermitian_eigensolve_each", matrices, eigenvalues);
     const int n = static_cast<int>(matrices.extent(0));
     const int count = static_cast<int>(matrices.extent(2));
 
     check(cusolverDnXsyevBatched(backend.solver, backend.parameters, CUSOLVER_EIG_MODE_VECTOR,
-                                 CUBLAS_FILL_MODE_UPPER, n, data_type<S>(), matrices.data(), n,
-                                 data_type<RealOf<S>>(), eigenvalues.data(), data_type<S>(),
-                                 backend.device_scratch.data(), backend.device_scratch.size(),
-                                 backend.host_scratch.data(), backend.host_scratch.size(),
-                                 backend.status.data(), count),
+                                 CUBLAS_FILL_MODE_UPPER, n, data_type<S>(), matrices.data(),
+                                 leading_dimension(matrices), data_type<RealOf<S>>(),
+                                 eigenvalues.data(), data_type<S>(), backend.device_scratch.data(),
+                                 backend.device_scratch.size(), backend.host_scratch.data(),
+                                 backend.host_scratch.size(), backend.status.data(), count),
           "hermitian_eigensolve_each");
     backend.check_status(count, "Hermitian eigensolver");
 }
 
-// The interface is implemented for exactly these four scalar types.
-#define AMPED_INSTANTIATE_LINEAR_ALGEBRA(S)                                                        \
-    template void LinearAlgebra::overlap<S>(BandBlock<const S>, BandBlock<const S>,                \
-                                            DenseMatrix<S>, ProductPrecision);                     \
-    template void LinearAlgebra::rotate<S>(BandBlock<const S>, DenseMatrix<const S>, BandBlock<S>, \
-                                           ProductPrecision);                                      \
-    template void LinearAlgebra::rotate_add<S>(BandBlock<const S>, DenseMatrix<const S>,           \
-                                               BandBlock<S>, ProductPrecision);                    \
-    template void LinearAlgebra::overlap_each<S>(CoefficientBlock<const S>,                        \
-                                                 CoefficientBlock<const S>, DenseMatrixBatch<S>,   \
-                                                 ProductPrecision);                                \
-    template void LinearAlgebra::rotate_each<S>(CoefficientBlock<const S>,                         \
-                                                DenseMatrixBatch<const S>, CoefficientBlock<S>,    \
-                                                ProductPrecision);                                 \
-    template void LinearAlgebra::rotate_add_each<S>(CoefficientBlock<const S>,                     \
-                                                    DenseMatrixBatch<const S>,                     \
-                                                    CoefficientBlock<S>, ProductPrecision);        \
-    template void LinearAlgebra::multiply_each<S>(DenseMatrixBatch<const S>,                       \
-                                                  DenseMatrixBatch<const S>, DenseMatrixBatch<S>,  \
-                                                  int, ProductPrecision);                          \
-    template void LinearAlgebra::cholesky<S>(DenseMatrix<S>);                                      \
-    template void LinearAlgebra::cholesky_each<S>(DenseMatrixBatch<S>);                            \
-    template void LinearAlgebra::solve_upper_triangular<S>(DenseMatrix<const S>, BandBlock<S>);    \
-    template void LinearAlgebra::invert_upper_triangular<S>(DenseMatrix<S>);                       \
-    template void LinearAlgebra::hermitian_eigensolve<S>(DenseMatrix<S>, Vector<RealOf<S>>);       \
-    template void LinearAlgebra::hermitian_eigensolve_each<S>(DenseMatrixBatch<S>,                 \
-                                                              VectorBatch<RealOf<S>>);
-
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(float)
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(double)
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(Complex<float>)
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(Complex<double>)
-
-#undef AMPED_INSTANTIATE_LINEAR_ALGEBRA
-
 }  // namespace amped
+
+#include "amped/device/linear_algebra_instantiate.hpp"

@@ -114,12 +114,15 @@ private:
 
     /// How a block is cut into pieces of whole transforms.
     struct Shape {
+        std::size_t kpoints, bands;
         int total;     ///< transforms in a block: k-points times bands
         int per_call;  ///< transforms in each piece but the last
         std::size_t nx, ny, nz;
 
         Shape(const Block& block, int transforms_per_call)
-            : total(static_cast<int>(block.extent(0) * block.extent(1))),
+            : kpoints(block.extent(0)),
+              bands(block.extent(1)),
+              total(static_cast<int>(kpoints * bands)),
               per_call(transforms_per_call == whole_block ? total : transforms_per_call),
               nx(block.extent(2)),
               ny(block.extent(3)),
@@ -128,6 +131,17 @@ private:
                 throw std::invalid_argument(
                     "BatchedFft: transforms_per_call must be between 1 and the number of "
                     "transforms in the block");
+            }
+        }
+
+        /// Throws unless `block` has the extents that the plans were made for.
+        void require_same(const Block& block) const {
+            const bool same = block.extent(0) == kpoints && block.extent(1) == bands &&
+                              block.extent(2) == nx && block.extent(3) == ny &&
+                              block.extent(4) == nz && block.span_is_contiguous();
+            if (!same) {
+                throw std::invalid_argument(
+                    "BatchedFft: the block differs from the one the plans were made for");
             }
         }
 
@@ -157,6 +171,7 @@ private:
 
     void run(const Block& block, KokkosFFT::Direction direction,
              KokkosFFT::Normalization normalization) const {
+        shape_.require_same(block);
         const int last_whole_piece = shape_.total - shape_.remainder();
         for (int first = 0; first < last_whole_piece; first += shape_.per_call) {
             const Block piece = shape_.piece(block, first, shape_.per_call);

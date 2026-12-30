@@ -25,7 +25,6 @@ public:
     /// Exclusive use of one array, until this object goes out of scope.
     class Lease {
     public:
-        Lease(ScratchPool& pool, std::size_t slot) : pool_(&pool), slot_(slot) {}
         ~Lease() {
             if (pool_ != nullptr) pool_->in_use_[slot_] = false;
         }
@@ -40,13 +39,16 @@ public:
         [[nodiscard]] const ViewType& view() const { return pool_->views_[slot_]; }
 
     private:
+        friend class ScratchPool;
+        Lease(ScratchPool& pool, std::size_t slot) : pool_(&pool), slot_(slot) {}
+
         ScratchPool* pool_;
         std::size_t slot_;
     };
 
     /// Allocates `count` arrays with the given extents. Contents are not initialized.
-    template <typename... Extents>
-    ScratchPool(const std::string& label, int count, Extents... extents) {
+    template <typename... Counts>
+    ScratchPool(const std::string& label, int count, Counts... extents) {
         for (int i = 0; i < count; ++i) {
             views_.emplace_back(
                 Kokkos::view_alloc(Kokkos::WithoutInitializing, label + std::to_string(i)),
@@ -54,6 +56,11 @@ public:
         }
         in_use_.assign(views_.size(), false);
     }
+
+    // A copy would lend out the same memory a second time, and moving the pool
+    // would leave its leases pointing at the old place.
+    ScratchPool(const ScratchPool&) = delete;
+    ScratchPool& operator=(const ScratchPool&) = delete;
 
     /// Lends out a free array. Throws if every array is already in use.
     Lease borrow() {

@@ -8,6 +8,7 @@
 #include "amped/device/allocation_counter.hpp"
 #include "amped/device/fft.hpp"
 #include "amped/device/linear_algebra.hpp"
+#include "amped/device/parallel.hpp"
 #include "amped/device/workspace.hpp"
 #include "amped/testing/helpers.hpp"
 
@@ -45,9 +46,22 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
 
     // The loop: nothing here may allocate or copy.
     AllocationCounter counter;
+    Real largest = 0;
+    Real total = 0;
     for (int iteration = 0; iteration < 3; ++iteration) {
         fft.to_reciprocal(grid_setup.view());
         fft.to_real(grid_setup.view());
+        fft.to_reciprocal_unscaled(grid_setup.view());
+
+        fill("fill", eigenvalues, Real(1));
+        for_each(
+            "for_each", extents(shape.bands), AMPED_KERNEL(int i) { eigenvalues(i) += Real(i); });
+        largest += max_over<Real>(
+            "max_over", extents(shape.bands),
+            AMPED_KERNEL(int i, Real& current) { current = Kokkos::max(current, eigenvalues(i)); });
+        total += sum_over<Real>(
+            "sum_over", extents(shape.bands),
+            AMPED_KERNEL(int i, Real& sum) { sum += eigenvalues(i); });
 
         auto rotated_lease = workspace.coefficient_blocks.borrow();
         auto matrix_lease = workspace.band_matrices.borrow();
@@ -77,6 +91,10 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
 
     REQUIRE(counter.allocations() == 0);
     REQUIRE(counter.deep_copies() == 0);
+
+    // 1 + (0 ... 5) in each of three iterations.
+    REQUIRE(largest == Real(3 * 6));
+    REQUIRE(total == Real(3 * 21));
 }
 
 }  // namespace amped::no_allocation_test

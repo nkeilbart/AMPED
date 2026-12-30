@@ -9,6 +9,7 @@
 #include <Kokkos_Core.hpp>
 
 #include <concepts>
+#include <stdexcept>
 #include <type_traits>
 
 namespace amped {
@@ -97,9 +98,12 @@ using PlaneWaveVectorTable = Kokkos::View<T***, Kokkos::LayoutRight, MemorySpace
 
 /// A grid block with the three grid axes merged into one, so that a grid point is
 /// addressed by the single index (x * ny + y) * nz + z. Indexed (k-point, band,
-/// grid point).
+/// grid point). The block must be contiguous; any other is refused.
 template <typename S>
 CoefficientBlock<S> flattened(const GridBlock<S>& grid) {
+    if (!grid.span_is_contiguous()) {
+        throw std::invalid_argument("flattened: the grid block is not contiguous");
+    }
     const auto points = grid.extent(2) * grid.extent(3) * grid.extent(4);
     return CoefficientBlock<S>(grid.data(), grid.extent(0), grid.extent(1), points);
 }
@@ -130,9 +134,13 @@ DenseMatrix<S> leading_columns(const DenseMatrix<S>& matrix, int count) {
 
 /// A dense matrix read as a block of bands with rows and columns exchanged:
 /// entry (row, column) of the matrix is entry (column, row) of the block. The
-/// matrix must be contiguous, as whole matrices and their leading columns are.
+/// matrix must be contiguous, as whole matrices and their leading columns are;
+/// any other is refused.
 template <typename S>
 BandBlock<S> transposed(const DenseMatrix<S>& matrix) {
+    if (!matrix.span_is_contiguous()) {
+        throw std::invalid_argument("transposed: the matrix is not contiguous");
+    }
     return BandBlock<S>(matrix.data(), matrix.extent(1), matrix.extent(0));
 }
 

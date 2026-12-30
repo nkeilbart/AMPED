@@ -7,7 +7,9 @@
 // with its vendor library: cuBLAS and cuSOLVER on NVIDIA GPUs
 // (linear_algebra_cuda.cpp), BLAS and LAPACK on CPUs (linear_algebra_host.cpp).
 //
-// All scratch memory is reserved when the object is built, so no call allocates.
+// All scratch memory is reserved when the object is built, so no call allocates an
+// array. What a vendor library allocates for itself is out of our hands: cuBLAS does
+// so for an emulated product if the memory reserved for it is too small.
 #pragma once
 
 #include "amped/device/types.hpp"
@@ -67,7 +69,9 @@ public:
     LinearAlgebra(const LinearAlgebra&) = delete;
     LinearAlgebra& operator=(const LinearAlgebra&) = delete;
 
-    /// Whether products asked for as ProductPrecision::emulated are emulated.
+    /// Whether memory for emulated products was reserved. Without it they are native;
+    /// with it, the vendor library decides for each product, and computes small ones
+    /// natively.
     [[nodiscard]] bool emulation_reserved() const;
 
     /// overlap(i, j) = sum_g conj(left(i, g)) * right(j, g)

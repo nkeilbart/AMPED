@@ -99,7 +99,16 @@ void require_batch_fits(const char* operation, const Matrices& matrices, std::si
             "more matrices than the reserved max_matrices");
 }
 
-/// Room for the eigenvalues of a matrix, or of every matrix of a batch.
+/// Matrices that follow one another without gaps, for a library that has no
+/// argument for the distance between them.
+template <typename Matrices>
+void require_contiguous(const char* operation, const Matrices& matrices) {
+    require(matrices.span_is_contiguous(), operation, "the matrices must be contiguous");
+}
+
+/// Room for the eigenvalues of a matrix, or of every matrix of a batch. For a
+/// single matrix and its vector the extents compared last are both 1: that is what
+/// Kokkos returns for an index that an array does not have.
 template <typename Matrix, typename Values>
 void require_eigenvalues_fit(const char* operation, const Matrix& matrix,
                              const Values& eigenvalues) {

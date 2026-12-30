@@ -169,4 +169,16 @@ TEMPLATE_TEST_CASE("the measured piece size is usable", "[device][fft]", float, 
     REQUIRE_NOTHROW(BatchedFft<Real>(scratch, per_call));
 }
 
+TEMPLATE_TEST_CASE("a block unlike the one the plans were made for is refused", "[device][fft]",
+                   float, double) {
+    using S = Complex<TestType>;
+    const GridBlock<S> planned("planned", 2, 3, 6, 6, 6);
+    const BatchedFft<TestType> fft(planned);
+
+    const GridBlock<S> fewer_kpoints("fewer_kpoints", 1, 3, 6, 6, 6);
+    const GridBlock<S> other_grid("other_grid", 2, 3, 6, 6, 4);
+    REQUIRE_THROWS_AS(fft.to_real(fewer_kpoints), std::invalid_argument);
+    REQUIRE_THROWS_AS(fft.to_reciprocal(other_grid), std::invalid_argument);
+}
+
 }  // namespace amped::fft_test
