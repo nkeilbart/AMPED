@@ -62,7 +62,7 @@ scripts/lint.sh --fix --changed  # static checks only on what the uncommitted wo
 
 | Path | Content |
 |---|---|
-| `src/amped/device/` | The device layer: the only code that touches Kokkos or vendor libraries |
+| `src/amped/device/` | The device layer: arrays, parallel loops, FFTs and linear algebra; the only code that calls vendor libraries |
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |
 | `cmake/`, `scripts/` | Build support |

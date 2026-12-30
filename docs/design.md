@@ -93,7 +93,7 @@ always available and is the reference for every mixed-precision result.
 Modules depend only on those above them:
 
 1. **Device layer:** arrays, parallel loops, FFTs, linear algebra, scratch
-   memory. The only code that touches Kokkos or vendor libraries.
+   memory. The only code that calls vendor libraries.
 2. **Basis:** cell, plane waves, grids, k-points.
 3. **Pseudopotentials:** file reading, projectors, augmentation.
 4. **Hamiltonian:** kinetic, local and nonlocal terms, applied to a block of bands.
