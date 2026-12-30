@@ -68,6 +68,7 @@ scripts/lint.sh --fix --changed  # static checks only on what the uncommitted wo
 |---|---|
 | `src/amped/device/` | The device layer: arrays, parallel loops, FFTs and linear algebra; the only code that calls vendor libraries |
 | `src/amped/basis/` | Cell, k-points, FFT grid, plane waves, and moving bands to and from the grid |
+| `src/amped/pseudopotential_reader/` | Reader for pseudopotential files (UPF); needs only the C++ standard library |
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |
 | `cmake/`, `scripts/` | Build support |
