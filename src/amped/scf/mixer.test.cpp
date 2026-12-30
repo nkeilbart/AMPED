@@ -102,7 +102,7 @@ constexpr Amplitudes offsets = {1.0, 2.0, -1.0, 0.5, 3.0};
 
 /// Runs `iterations` of the stand-in and returns the largest distance of an amplitude
 /// from its fixed point. `size` scales the whole problem.
-double error_after(int iterations, const Waves& waves, PulayMixer& mixer,
+double error_after(int iterations, const Waves& waves, DensityMixer& mixer,
                    const Vector<double>& input, double size = 1) {
     const Vector<double> output("output", waves.grid.point_count());
     for (int iteration = 0; iteration < iterations; ++iteration) {
@@ -134,7 +134,10 @@ TEST_CASE("the first mixing step moves a fraction of the way to the output", "[m
     // G^2 / (G^2 + q^2) times as far.
     for (const double q : {0.0, 0.8}) {
         const Vector<double> input = waves.density(before);
-        PulayMixer mixer(waves.grid, {.history = 4, .step = 0.25, .damping_wave_vector = q});
+        DensityMixer mixer(waves.grid, {.damping = DampingMethod::kerker,
+                                        .history = 4,
+                                        .step = 0.25,
+                                        .kerker_wave_vector = q});
         mixer.mix(input, output);
 
         const Amplitudes mixed = waves.amplitudes(input);
@@ -165,7 +168,7 @@ TEST_CASE("the combination has the smallest electrostatic energy", "[mixer]") {
         return result;
     };
     constexpr double step = 0.5;
-    PulayMixer mixer(waves.grid, {.step = step, .damping_wave_vector = 0});
+    DensityMixer mixer(waves.grid, {.damping = DampingMethod::none, .step = step});
     mixer.mix(waves.density(first_input), waves.density(sum(first_input, r)));
     const Vector<double> input = waves.density(second_input);
     mixer.mix(input, waves.density(sum(second_input, s)));
@@ -187,18 +190,49 @@ TEST_CASE("the combination has the smallest electrostatic energy", "[mixer]") {
 
 TEST_CASE("Pulay mixing solves a linear problem once the history spans it", "[mixer]") {
     // Five unknowns: six iterations give five independent residual
-    // differences, after which the combination with zero residual exists.
+    // differences, after which the combination with zero residual exists. Local damping
+    // would add further waves, and with them unknowns.
     const Waves waves;
     const Vector<double> input = waves.density({});
-    PulayMixer mixer(waves.grid, {.step = 0.5});
+    DensityMixer mixer(waves.grid, {.damping = DampingMethod::kerker, .step = 0.5});
     REQUIRE(error_after(7, waves, mixer, input) < 1e-9);
+}
+
+TEST_CASE("every method with every damping reaches the fixed point", "[mixer]") {
+    const Waves waves;
+    for (const MixingMethod method : {MixingMethod::linear, MixingMethod::pulay,
+                                      MixingMethod::periodic_pulay, MixingMethod::broyden}) {
+        for (const DampingMethod damping :
+             {DampingMethod::none, DampingMethod::kerker, DampingMethod::thomas_fermi,
+              DampingMethod::local_thomas_fermi}) {
+            const Vector<double> input = waves.density({});
+            DensityMixer mixer(waves.grid, {.method = method, .damping = damping, .step = 0.3});
+            CAPTURE(static_cast<int>(method), static_cast<int>(damping));
+            // The size keeps the density positive.
+            REQUIRE(error_after(300, waves, mixer, input, 1e-3) < 1e-12);
+        }
+    }
+}
+
+TEST_CASE("periodic Pulay mixing is linear between its Pulay steps", "[mixer]") {
+    const Waves waves;
+    const auto after = [&](MixingMethod method, int iterations) {
+        const Vector<double> input = waves.density({});
+        DensityMixer mixer(waves.grid, {.method = method, .step = 0.3, .pulay_period = 3});
+        error_after(iterations, waves, mixer, input, 1e-3);
+        return waves.amplitudes(input)[0];
+    };
+    REQUIRE(after(MixingMethod::periodic_pulay, 2) ==
+            Approx(after(MixingMethod::linear, 2)).epsilon(1e-12));
+    REQUIRE(std::abs(after(MixingMethod::periodic_pulay, 3) - after(MixingMethod::linear, 3)) >
+            1e-6);
 }
 
 TEST_CASE("mixing keeps working when the history is full and after a reset", "[mixer]") {
     // A history shorter than the problem: old iterations are overwritten.
     const Waves waves;
     const Vector<double> input = waves.density({});
-    PulayMixer mixer(waves.grid, {.history = 3, .step = 0.3});
+    DensityMixer mixer(waves.grid, {.history = 3, .step = 0.3});
     REQUIRE(error_after(80, waves, mixer, input) < 1e-8);
 
     mixer.reset();
@@ -208,7 +242,7 @@ TEST_CASE("mixing keeps working when the history is full and after a reset", "[m
 TEST_CASE("mixing keeps its history when the residuals become small", "[mixer]") {
     const Waves waves;
     const Vector<double> input = waves.density({});
-    PulayMixer mixer(waves.grid, {.step = 0.5});
+    DensityMixer mixer(waves.grid, {.step = 0.5});
     REQUIRE(error_after(7, waves, mixer, input, 1e-7) < 1e-14);
 }
 
@@ -217,7 +251,7 @@ TEST_CASE("a density that reproduces itself is left as it is", "[mixer]") {
     const Amplitudes amplitudes = {0.01, 0.02, -0.01, 0.0, 0.03};
     const Vector<double> input = waves.density(amplitudes);
     const Vector<double> output = waves.density(amplitudes);
-    PulayMixer mixer(waves.grid);
+    DensityMixer mixer(waves.grid);
     mixer.mix(input, output);
     mixer.mix(input, output);
     const Amplitudes mixed = waves.amplitudes(input);
@@ -228,7 +262,7 @@ TEST_CASE("mixing does not allocate or copy", "[mixer]") {
     const Waves waves;
     const Vector<double> input = waves.density({});
     const Vector<double> output = waves.density({0.01, 0.02, -0.01, 0.0, 0.03});
-    PulayMixer mixer(waves.grid, {.history = 3});
+    DensityMixer mixer(waves.grid, {.history = 3});
 
     AllocationCounter counter;
     for (int iteration = 0; iteration < 6; ++iteration) mixer.mix(input, output);
@@ -238,10 +272,11 @@ TEST_CASE("mixing does not allocate or copy", "[mixer]") {
 
 TEST_CASE("mixing options that make no sense are refused", "[mixer]") {
     const Waves waves;
-    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.history = 0}), std::invalid_argument);
-    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.history = -1}), std::invalid_argument);
-    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.step = 0}), std::invalid_argument);
-    REQUIRE_THROWS_AS(PulayMixer(waves.grid, {.damping_wave_vector = -1}), std::invalid_argument);
+    REQUIRE_THROWS_AS(DensityMixer(waves.grid, {.history = 0}), std::invalid_argument);
+    REQUIRE_THROWS_AS(DensityMixer(waves.grid, {.history = -1}), std::invalid_argument);
+    REQUIRE_THROWS_AS(DensityMixer(waves.grid, {.step = 0}), std::invalid_argument);
+    REQUIRE_THROWS_AS(DensityMixer(waves.grid, {.kerker_wave_vector = -1}), std::invalid_argument);
+    REQUIRE_THROWS_AS(DensityMixer(waves.grid, {.pulay_period = 0}), std::invalid_argument);
 }
 
 }  // namespace amped::mixer_test

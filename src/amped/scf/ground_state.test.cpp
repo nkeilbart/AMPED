@@ -167,6 +167,22 @@ TEST_CASE("the converged energy does not depend on the path taken", "[scf]") {
     }
 }
 
+TEST_CASE("the converged energy does not depend on the mixing", "[scf]") {
+    const Model model;
+    const double reference = ground_state<double>(model).last.energies.total();
+    for (const MixingOptions mixing :
+         {MixingOptions{.method = MixingMethod::linear},
+          MixingOptions{.method = MixingMethod::periodic_pulay},
+          MixingOptions{.method = MixingMethod::broyden, .damping = DampingMethod::none},
+          MixingOptions{.damping = DampingMethod::kerker}}) {
+        ScfOptions options;
+        options.mixing = mixing;
+        const Result result = ground_state<double>(model, options);
+        REQUIRE(result.last.converged);
+        REQUIRE(result.last.energies.total() == Approx(reference).epsilon(1e-10));
+    }
+}
+
 TEST_CASE("single precision bands give the energy of double to single accuracy", "[scf]") {
     const Model model;
 

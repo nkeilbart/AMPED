@@ -265,7 +265,7 @@ private:
 
     Hamiltonian<Real> hamiltonian_;
     ChebyshevSolver<Real> solver_;
-    PulayMixer mixer_;
+    DensityMixer mixer_;
 };
 
 }  // namespace amped
