@@ -177,6 +177,22 @@ FFTs in its timing report. In double precision the two codes are comparable, no 
 said. Single precision is about twelve times faster than double. Emulated products make no difference
 at this size.
 
+## One iteration of the eigensolver
+
+`benchmarks/chebyshev.cpp`: the same system, 16 bands on the grid at once, a filter of
+degree 10.
+
+| | Single | Double |
+|---|---|---|
+| One iteration | 44 ms | 484 ms |
+| of which the filter (10 applications of H) | 37 ms | 420 ms |
+| orthonormalization | 0.6 ms | 7 ms |
+| Rayleigh-Ritz step, with the residual | 7 ms | 56 ms |
+| Top of the spectrum (6 Lanczos steps) | 1.7 ms | 4.3 ms |
+
+Starting from noise, the residual per band falls from 3.3 to 1e-3 hartree in 7 iterations,
+in both precisions. It then falls slowly, because of the highest bands of the block.
+
 ## Which grid sizes are fast
 
 FFT time is not proportional to the number of grid points. A sweep over every
