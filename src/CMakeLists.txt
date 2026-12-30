@@ -33,7 +33,8 @@ add_library(
   amped_pseudopotential
   amped/pseudopotential/local_potential.cpp
   amped/pseudopotential/projectors.cpp
-  amped/pseudopotential/radial.cpp)
+  amped/pseudopotential/radial.cpp
+  amped/pseudopotential/superposition.cpp)
 target_link_libraries(amped_pseudopotential PUBLIC amped_basis amped_pseudopotential_reader)
 
 # The Hamiltonian is made of templates, so there is nothing to compile here.
