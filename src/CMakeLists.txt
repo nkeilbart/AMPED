@@ -55,6 +55,14 @@ target_link_libraries(amped_hamiltonian INTERFACE amped_pseudopotential)
 add_library(amped_eigensolver INTERFACE)
 target_link_libraries(amped_eigensolver INTERFACE amped_hamiltonian)
 
+# The symmetry operations of a crystal, and what they do to k-points and the density.
+add_library(
+  amped_symmetry
+  amped/symmetry/density_symmetrizer.cpp
+  amped/symmetry/irreducible_kpoints.cpp
+  amped/symmetry/operations.cpp)
+target_link_libraries(amped_symmetry PUBLIC amped_density)
+
 # The self-consistent loop, with the total energy and the density mixing.
 add_library(
   amped_ground_state
@@ -62,7 +70,7 @@ add_library(
   amped/scf/damping.cpp
   amped/scf/mixer.cpp
   amped/scf/mixing_coefficients.cpp)
-target_link_libraries(amped_ground_state PUBLIC amped_density amped_eigensolver)
+target_link_libraries(amped_ground_state PUBLIC amped_density amped_eigensolver amped_symmetry)
 
 # Unit tests sit next to the code they test, as <name>.test.cpp.
 if(AMPED_BUILD_TESTS)
@@ -97,6 +105,9 @@ if(AMPED_BUILD_TESTS)
     amped/scf/mixer.test.cpp
     amped/scf/mixing_coefficients.test.cpp
     amped/scf/occupations.test.cpp
+    amped/symmetry/density_symmetrizer.test.cpp
+    amped/symmetry/irreducible_kpoints.test.cpp
+    amped/symmetry/operations.test.cpp
     amped/xc/xc.test.cpp)
   if(AMPED_LINEAR_ALGEBRA_BACKEND STREQUAL "cuda")
     target_sources(amped_tests PRIVATE amped/device/linear_algebra_cuda.test.cpp)
