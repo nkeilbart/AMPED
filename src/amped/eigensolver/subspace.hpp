@@ -20,7 +20,7 @@ enum class OrthonormalizeBy {
     /// A triangular solve, in place. The faster way in single precision.
     triangular_solve,
     /// A matrix product with the inverted factor. The faster way in double
-    /// precision with emulated products and several hundred bands, because
+    /// precision with emulated products and a hundred bands or more, because
     /// the product can be emulated and the solve cannot (docs/performance.md).
     product,
 };

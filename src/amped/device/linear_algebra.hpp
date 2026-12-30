@@ -23,16 +23,17 @@ namespace amped {
 enum class ProductPrecision {
     /// The hardware's own arithmetic.
     native,
-    /// Double precision emulated with fixed-point products, where the backend
-    /// offers it (NVIDIA only). Several times faster than native double on
-    /// consumer GPUs once there are a few hundred bands.
+    /// Double precision emulated with fixed-point products wherever that is faster, on
+    /// NVIDIA cards with slow double precision: two to ten times for a hundred to several
+    /// hundred bands. The results differ from native ones by as much as rounding.
     ///
-    /// Emulation needs gigabytes of temporary device memory. It is used only if
-    /// that memory was reserved when the LinearAlgebra was built (see
-    /// LinearAlgebraShape); otherwise, in single precision and on other
-    /// backends, the product is native.
+    /// Emulation needs memory that is reserved when the LinearAlgebra is built (see
+    /// LinearAlgebraShape). Without it, for small products, in single precision and on
+    /// other hardware, the product is native.
     emulated,
 };
+
+inline constexpr std::size_t usual_emulation_workspace = std::size_t(256) << 20;
 
 /// The sizes that determine how much scratch the linear algebra reserves.
 struct LinearAlgebraShape {
@@ -43,13 +44,9 @@ struct LinearAlgebraShape {
     /// number of k-points in a batch.
     int max_matrices = 1;
 
-    /// Device memory to reserve for emulated double-precision products, in
-    /// bytes. Zero turns emulation off.
-    ///
-    /// On an RTX 5080, products of 512 to 1024 bands took 3.9 to 4.6 GB
-    /// (benchmarks/emulation_memory_cuda.cpp). A reservation that is too small is
-    /// not an error: the vendor library then allocates what it needs itself,
-    /// which is slower, and if that fails the product is redone natively.
+    /// Device memory to reserve for emulated double-precision products, in bytes. Zero
+    /// turns emulation off. The products are cut into pieces that fit;
+    /// `usual_emulation_workspace` is enough for full speed up to a few thousand projectors.
     std::size_t emulation_workspace_bytes = 0;
 };
 
@@ -69,9 +66,7 @@ public:
     LinearAlgebra(const LinearAlgebra&) = delete;
     LinearAlgebra& operator=(const LinearAlgebra&) = delete;
 
-    /// Whether memory for emulated products was reserved. Without it they are native;
-    /// with it, the vendor library decides for each product, and computes small ones
-    /// natively.
+    /// Whether products can be emulated: memory was reserved, and the hardware gains by it.
     [[nodiscard]] bool emulation_reserved() const;
 
     /// overlap(i, j) = sum_g conj(left(i, g)) * right(j, g)

@@ -35,7 +35,9 @@ void run(const Silicon& silicon, const DensityGrid& density_grid) {
     shape.fft_bands = fft_bands;
     shape.projectors = silicon.projectors.count();
     Workspace<Real> workspace(shape);
-    LinearAlgebra linear_algebra(band_count);
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = band_count,
+        .emulation_workspace_bytes = std::same_as<Real, double> ? usual_emulation_workspace : 0});
 
     const PhysicalSystem system{.basis = silicon.basis,
                                 .density_grid = density_grid,

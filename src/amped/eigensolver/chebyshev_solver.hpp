@@ -46,7 +46,7 @@ struct ChebyshevOptions {
     /// From this many bands on, bands are orthonormalized by a matrix product
     /// instead of a triangular solve, provided products are emulated in double
     /// precision. Below, and in every other case, the solve is faster.
-    int product_orthonormalization_from = 512;
+    int product_orthonormalization_from = 128;
 };
 
 namespace detail {

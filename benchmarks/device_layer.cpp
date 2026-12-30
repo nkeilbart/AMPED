@@ -19,10 +19,6 @@ using amped::benchmark::time_ms;
 
 namespace {
 
-/// Device memory reserved for emulated products: more than the largest case
-/// here was seen to need (benchmarks/emulation_memory_cuda.cpp).
-constexpr std::size_t emulation_workspace_bytes = std::size_t(5) << 30;
-
 template <RealScalar Real>
 void run(int n, int bands) {
     using S = Complex<Real>;
@@ -49,7 +45,7 @@ void run(int n, int bands) {
     BandBlock<S> block(grid.data(), bands, n * n * n);
     DenseMatrix<S> overlap("overlap", bands, bands);
     LinearAlgebra linear_algebra(LinearAlgebraShape{
-        .max_dimension = bands, .emulation_workspace_bytes = emulation_workspace_bytes});
+        .max_dimension = bands, .emulation_workspace_bytes = usual_emulation_workspace});
     const double native_ms =
         time_ms([&] { linear_algebra.overlap(block, block, overlap, ProductPrecision::native); });
     const double emulated_ms =

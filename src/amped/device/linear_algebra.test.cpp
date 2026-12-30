@@ -310,7 +310,8 @@ namespace {
 /// and from emulated products, relative to the largest overlap.
 template <Scalar S>
 double emulation_error(int band_count, std::size_t workspace_bytes) {
-    const int many_coefficients = 4096;
+    // More than fit into one piece of an emulated product.
+    const int many_coefficients = 10000;
     BandBlock<S> block("block", band_count, many_coefficients);
     DenseMatrix<S> native("native", band_count, band_count);
     DenseMatrix<S> emulated("emulated", band_count, band_count);
@@ -337,23 +338,56 @@ double emulation_error(int band_count, std::size_t workspace_bytes) {
 
 }  // namespace
 
-// cuBLAS decides by itself whether a product is worth emulating and computes
-// small ones natively. This test covers the way there, not the emulation.
-TEMPLATE_TEST_CASE("a small product asked for as emulated agrees with native",
-                   "[device][linear_algebra]", double, Complex<double>) {
-    REQUIRE(emulation_error<TestType>(64, std::size_t(64) << 20) < 1e-12);
-}
-
-// Large enough to be emulated. Hidden, because it needs 5 GB of device memory:
-// run it with `amped_tests "[emulation]"`.
-TEMPLATE_TEST_CASE("an emulated product agrees with native", "[.][emulation]", double,
+TEMPLATE_TEST_CASE("an emulated product agrees with native", "[device][linear_algebra]", double,
                    Complex<double>) {
-    const double error = emulation_error<TestType>(1024, std::size_t(5) << 30);
-    REQUIRE(error < 1e-12);
-    // Exactly zero would mean that cuBLAS computed both products natively.
+    constexpr std::size_t workspace = std::size_t(192) << 20;
+    // Too small to be worth emulating.
+    REQUIRE(emulation_error<TestType>(16, workspace) == 0);
+
+    const double error = emulation_error<TestType>(144, workspace);
+    REQUIRE(error < 1e-14);
+    // Exactly zero would mean that both products were computed natively.
     if (LinearAlgebra(LinearAlgebraShape{.emulation_workspace_bytes = 1}).emulation_reserved()) {
         REQUIRE(error > 0);
     }
+}
+
+TEMPLATE_TEST_CASE("an emulated rotation agrees with native", "[device][linear_algebra]", double,
+                   Complex<double>) {
+    using S = TestType;
+    const int bands_in = 100;
+    const int bands_out = 90;
+    const int many_coefficients = 10000;
+    BandBlock<S> block("block", bands_in, many_coefficients);
+    fill_with_samples(block, 6);
+    DenseMatrix<S> rotation("rotation", bands_in, bands_out);
+    for_each(
+        "rotation", extents(bands_in, bands_out),
+        AMPED_KERNEL(int i, int j) { rotation(i, j) = S(Kokkos::cos(1.0 + i * 0.7 + j * 1.3)); });
+    BandBlock<S> native("native", bands_out, many_coefficients);
+    BandBlock<S> emulated("emulated", bands_out, many_coefficients);
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = bands_in, .emulation_workspace_bytes = std::size_t(192) << 20});
+
+    // Twice, so that the second result is added to the first.
+    linear_algebra.rotate(block, rotation, native, ProductPrecision::native);
+    linear_algebra.rotate(block, rotation, emulated, ProductPrecision::emulated);
+    linear_algebra.rotate_add(block, rotation, native, ProductPrecision::native);
+    linear_algebra.rotate_add(block, rotation, emulated, ProductPrecision::emulated);
+
+    const auto expected = host_copy(native);
+    const auto found = host_copy(emulated);
+    double largest_difference = 0;
+    double largest_value = 0;
+    for (int band = 0; band < bands_out; ++band) {
+        for (int g = 0; g < many_coefficients; ++g) {
+            largest_difference =
+                std::max(largest_difference, magnitude(S(expected(band, g) - found(band, g))));
+            largest_value = std::max(largest_value, magnitude(expected(band, g)));
+        }
+    }
+    REQUIRE(largest_value > 0);
+    REQUIRE(largest_difference < 1e-14 * largest_value);
 }
 
 TEMPLATE_LIST_TEST_CASE("inverting the Cholesky factor and multiplying equals the triangular solve",

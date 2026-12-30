@@ -32,10 +32,6 @@ DenseMatrix<S> well_conditioned_factor(int bands) {
     return factor;
 }
 
-/// Device memory reserved for emulated products: more than the largest case
-/// here was seen to need (benchmarks/emulation_memory_cuda.cpp).
-constexpr std::size_t emulation_workspace_bytes = std::size_t(5) << 30;
-
 template <RealScalar Real>
 void run(int coefficients, int bands) {
     using S = Complex<Real>;
@@ -46,7 +42,7 @@ void run(int coefficients, int bands) {
     Kokkos::deep_copy(block, S(1, 0));
     const DenseMatrix<S> factor = well_conditioned_factor<S>(bands);
     LinearAlgebra linear_algebra(LinearAlgebraShape{
-        .max_dimension = bands, .emulation_workspace_bytes = emulation_workspace_bytes});
+        .max_dimension = bands, .emulation_workspace_bytes = usual_emulation_workspace});
 
     const double solve_ms = time_ms([&] { linear_algebra.solve_upper_triangular(factor, block); });
 
