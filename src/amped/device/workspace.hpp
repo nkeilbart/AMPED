@@ -87,10 +87,12 @@ struct WorkspaceShape {
     int coefficients = 1;                 ///< plane-wave coefficients per band
     std::array<int, 3> grid = {1, 1, 1};  ///< FFT grid points along x, y, z
     int fft_bands = 1;                    ///< bands transformed to the grid at once
+    int projectors = 0;                   ///< projectors of all atoms together
 
     int coefficient_blocks = 3;  ///< wavefunction-sized scratch blocks
     int grid_blocks = 1;         ///< grid-sized scratch blocks
     int band_matrices = 2;       ///< bands x bands scratch matrices
+    int projection_batches = 2;  ///< projectors x bands scratch matrices, one per k-point
 };
 
 /// All scratch memory of a run, for one precision.
@@ -102,11 +104,14 @@ struct Workspace {
           grid_blocks("amped::scratch::grid", shape.grid_blocks, shape.kpoints, shape.fft_bands,
                       shape.grid[0], shape.grid[1], shape.grid[2]),
           band_matrices("amped::scratch::band_matrix", shape.band_matrices, shape.bands,
-                        shape.bands) {}
+                        shape.bands),
+          projection_batches("amped::scratch::projections", shape.projection_batches,
+                             shape.projectors, shape.bands, shape.kpoints) {}
 
     ScratchPool<CoefficientBlock<Complex<Real>>> coefficient_blocks;
     ScratchPool<GridBlock<Complex<Real>>> grid_blocks;
     ScratchPool<DenseMatrix<Complex<Real>>> band_matrices;
+    ScratchPool<DenseMatrixBatch<Complex<Real>>> projection_batches;
 };
 
 }  // namespace amped
