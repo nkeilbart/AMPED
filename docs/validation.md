@@ -88,7 +88,7 @@ difference of 2.9e-6 Ry is that of the Ewald energy, as for the cube. On the gri
 ## Symmetry
 
 Silicon, PBE, 25 Ry, with the k-points reduced by symmetry in both codes
-(`benchmarks/silicon_kpoints.cpp` for the primitive cell). The same FFT grid is used.
+(`benchmarks/silicon_kpoints.cpp`). The same FFT grid is used.
 
 | | Operations | k-points | AMPED (Ry) | Quantum ESPRESSO 7.6 (Ry) |
 |---|---|---|---|---|

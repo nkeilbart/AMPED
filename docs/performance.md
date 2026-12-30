@@ -258,7 +258,8 @@ difference: with 8 to 12 the time of the whole run changes by 7 % at most.
 
 ## Symmetry
 
-Silicon ground states in double precision, time of the self-consistent loop:
+`benchmarks/silicon_kpoints.cpp`, silicon ground states in double precision, time of the
+self-consistent loop:
 
 | | All k-points | Reduced by symmetry | Quantum ESPRESSO, reduced |
 |---|---|---|---|
@@ -269,9 +270,11 @@ Silicon ground states in double precision, time of the self-consistent loop:
 The numbers of k-points are in brackets. AMPED stops at a density change of 1e-7 per electron and
 Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy.
 
-Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves, once per iteration. It
+Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves (64 silicon atoms at
+25 Ry), once per iteration. It
 needs no table: which coefficient an operation moves where is worked out in the loop. Finding the
-operations takes 0.04 s for 1000 atoms.
+operations took 0.04 s for a perfect crystal of 1000 atoms, and grows with the square of their
+number. Both were timed with a program that is not in the repository.
 
 ## Which grid sizes are fast
 

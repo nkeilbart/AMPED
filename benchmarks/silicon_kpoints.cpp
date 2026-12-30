@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Silicon in its primitive cell of two atoms, with a grid of k-points: the
-// ground state from every k-point of the grid, and from the irreducible ones
-// with the density symmetrized. The two must agree, and the second is faster
-// by about the ratio of the numbers of k-points.
+// Silicon with a grid of k-points: the ground state from every k-point of the grid, and from the
+// irreducible ones with the density symmetrized. The two must agree. Also the time to average
+// the density once.
 //
-// AMPED_KGRID sets the divisions of the grid along each axis (default 4).
-// Needs AMPED_PSEUDO_DIR (see silicon.hpp).
+//     silicon_kpoints_benchmark [primitive|cube|moved] [divisions]
+//
+// The cell is the primitive one with two atoms (the default), the cube with eight, or the cube
+// with one atom moved. `divisions` of the k-point grid along each axis are 4 by default. Needs
+// AMPED_PSEUDO_DIR (see silicon.hpp).
 #include "amped/basis/fft_grid.hpp"
 #include "amped/scf/ground_state.hpp"
 #include "amped/symmetry/irreducible_kpoints.hpp"
@@ -14,34 +16,79 @@
 #include "silicon.hpp"
 
 #include <cstdio>
-#include <cstdlib>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace amped;
 
 namespace {
 
-constexpr int band_count = 8;
 constexpr double rydberg = 2.0;  // per hartree
 
-/// The primitive cell: the conventional cube of edge 10.2 bohr holds four.
-struct PrimitiveSilicon {
-    Cell cell{{{{0.0, 5.1, 5.1}, {5.1, 0.0, 5.1}, {5.1, 5.1, 0.0}}}};
-    Atoms atoms{{0, 0}, {{0.0, 0.0, 0.0}, {0.25, 0.25, 0.25}}};
+struct Crystal {
+    Matrix3 lattice;
+    std::vector<Vector3> positions;
+    int band_count;  ///< two per atom are occupied
+};
+
+/// The crystal of that name (see the top of the file).
+Crystal crystal_named(const std::string& name) {
+    const double edge = 10.2;  // bohr
+    const double half = edge / 2;
+    if (name == "primitive") {
+        return {.lattice = {{{0, half, half}, {half, 0, half}, {half, half, 0}}},
+                .positions = {{0, 0, 0}, {0.25, 0.25, 0.25}},
+                .band_count = 8};
+    }
+    if (name != "cube" && name != "moved") throw std::invalid_argument("no crystal " + name);
+    return {.lattice = {{{edge, 0, 0}, {0, edge, 0}, {0, 0, edge}}},
+            .positions = {{0, 0, name == "moved" ? 0.02 : 0.0},
+                          {0, 0.5, 0.5},
+                          {0.5, 0, 0.5},
+                          {0.5, 0.5, 0},
+                          {0.25, 0.25, 0.25},
+                          {0.25, 0.75, 0.75},
+                          {0.75, 0.25, 0.75},
+                          {0.75, 0.75, 0.25}},
+            .band_count = 24};
+}
+
+struct SymmetricSilicon {
+    Cell cell;
+    Atoms atoms;
+    int band_count;
     GridShape grid = fft_grid_for(cell, 4 * benchmark::silicon_cutoff);
     DensityGrid density_grid{cell, grid, 4 * benchmark::silicon_cutoff};
     std::vector<Pseudopotential> species;
     std::vector<SymmetryOperation> operations = find_symmetries(cell, atoms);
     DensitySymmetrizer symmetrizer{density_grid, operations};
 
-    explicit PrimitiveSilicon(const std::string& file) : species{read_upf(file)} {}
+    SymmetricSilicon(const Crystal& crystal, const std::string& file)
+        : cell(crystal.lattice),
+          atoms(std::vector<int>(crystal.positions.size(), 0), crystal.positions),
+          band_count(crystal.band_count),
+          species{read_upf(file)} {}
 };
 
+/// Milliseconds to average the density over the operations once.
+double averaging_time(const SymmetricSilicon& silicon) {
+    constexpr int repeats = 100;
+    const Vector<double> density("density", silicon.density_grid.point_count());
+    silicon.symmetrizer.symmetrize(density);
+    Kokkos::fence();
+    const Kokkos::Timer timer;
+    for (int i = 0; i < repeats; ++i) silicon.symmetrizer.symmetrize(density);
+    Kokkos::fence();
+    return 1000 * timer.seconds() / repeats;
+}
+
 /// The ground state with the given k-points, symmetrizing the density if asked.
-void run(const PrimitiveSilicon& silicon, const KPoints& kpoints, bool symmetrize,
+void run(const SymmetricSilicon& silicon, const KPoints& kpoints, bool symmetrize,
          const char* name) {
     const PlaneWaveBasis basis(silicon.cell, silicon.grid, kpoints, benchmark::silicon_cutoff);
     const NonlocalProjectors projectors(basis, silicon.atoms, silicon.species);
+    const int band_count = silicon.band_count;
     WorkspaceShape shape;
     shape.kpoints = kpoints.count();
     shape.bands = band_count;
@@ -84,17 +131,18 @@ int main(int argc, char* argv[]) {
     const Kokkos::ScopeGuard kokkos(argc, argv);
     const auto file = benchmark::silicon_pseudopotential_file();
     if (!file) return 1;
-    const PrimitiveSilicon silicon(*file);
-    const char* divisions = std::getenv("AMPED_KGRID");
-    const int n = divisions != nullptr ? std::atoi(divisions) : 4;
+    const SymmetricSilicon silicon(crystal_named(argc > 1 ? argv[1] : "primitive"), *file);
+    const int n = argc > 2 ? std::stoi(argv[2]) : 4;
 
     const KPoints full = monkhorst_pack({n, n, n});
     const KPoints reduced = irreducible_kpoints(full, silicon.operations);
     std::printf(
-        "execution space: %s, grid %d x %d x %d, %zu symmetry operations, k-points "
+        "execution space: %s, %d atoms, grid %d x %d x %d, %zu symmetry operations, k-points "
         "%d x %d x %d\n",
-        ExecutionSpace::name(), silicon.grid[0], silicon.grid[1], silicon.grid[2],
-        silicon.operations.size(), n, n, n);
+        ExecutionSpace::name(), silicon.atoms.count(), silicon.grid[0], silicon.grid[1],
+        silicon.grid[2], silicon.operations.size(), n, n, n);
+    std::printf("averaging the density, %d plane waves: %.3f ms\n",
+                silicon.density_grid.basis().size(), averaging_time(silicon));
     run(silicon, reduced, true, "irreducible");
     run(silicon, full, false, "full grid");
     return 0;

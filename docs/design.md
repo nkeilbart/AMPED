@@ -99,10 +99,11 @@ Modules depend only on those above them:
 4. **Hamiltonian:** kinetic, local and nonlocal terms, applied to a block of bands.
 5. **Eigensolvers.**
 6. **Density, potentials and energies.**
-7. **SCF loop,** including mixing and the change of precision.
-8. **Forces and stress.**
-9. **Geometry:** relaxation of atoms and cell, molecular dynamics.
-10. **Input, output, Python interface.**
+7. **Symmetry** of the crystal, the k-points and the density.
+8. **SCF loop,** including mixing and the change of precision.
+9. **Forces and stress.**
+10. **Geometry:** relaxation of atoms and cell, molecular dynamics.
+11. **Input, output, Python interface.**
 
 Some modules are written to stand alone, so that other codes can use them: the
 pseudopotential file reader and the exchange-correlation functionals need only
