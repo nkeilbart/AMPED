@@ -9,6 +9,8 @@ the same cell, cutoff and pseudopotential file.
 | Number of plane waves of the density and at each k-point | fcc silicon, a hexagonal cell, two skewed cells | Same counts |
 | FFT grid | The same | Same, when the smallest grid is rounded up by the rule of Quantum ESPRESSO |
 | Contents of pseudopotential files | 13 norm-conserving files, ten from ONCVPSP and three from `ld1.x`; four have a core density | All 112,469 numbers identical |
+| Local potential of each species in reciprocal space | Silicon from ONCVPSP and iron from `ld1.x`, up to 15 hartree | Within 5e-10 Ry; values up to 0.5 Ry |
+| Matrix of the nonlocal potential between all pairs of 775 plane waves | Three atoms of the same two species, a skewed cell, a general k-point | Within 4e-10 Ry; elements up to 0.5 Ry |
 
 The first two are unit tests, in `src/amped/basis/plane_waves.test.cpp`. They compare
 with numbers that `pw.x` printed. To run only the tests of this kind:
@@ -17,8 +19,8 @@ with numbers that `pw.x` printed. To run only the tests of this kind:
 build-cpu/src/amped_tests "[validation]"
 ```
 
-The third cannot be repeated from this repository. It was a separate program that calls
-the reader of Quantum ESPRESSO.
+The others cannot be repeated from this repository. They were separate programs that call
+the routines of Quantum ESPRESSO.
 
 ## Known differences
 

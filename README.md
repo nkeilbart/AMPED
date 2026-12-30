@@ -12,10 +12,15 @@ on Kokkos and designed for GPUs. It has two goals of equal weight:
 
 ## Status
 
-Under construction. There so far: the device layer (arrays, parallel loops, batched
-FFTs, dense linear algebra, scratch memory), the plane-wave basis, and a reader for
-norm-conserving pseudopotential files. It cannot run a calculation yet. The design and
-the build order are in [docs/design.md](docs/design.md), timings in
+Under construction. It cannot run a calculation yet. There so far:
+
+- the device layer: arrays, parallel loops, batched FFTs, dense linear algebra, scratch
+  memory,
+- the plane-wave basis,
+- norm-conserving pseudopotentials: the file reader, the local potential and the
+  projectors.
+
+The design and the build order are in [docs/design.md](docs/design.md), timings in
 [docs/performance.md](docs/performance.md).
 
 ## Building
@@ -62,6 +67,7 @@ sphinx-build -W --keep-going docs build-docs
 |---|---|
 | `src/amped/device/` | The device layer: arrays, parallel loops, FFTs and linear algebra; the only code that calls vendor libraries |
 | `src/amped/basis/` | Cell, k-points, FFT grid, plane waves, and moving bands to and from the grid |
+| `src/amped/pseudopotential/` | The local potential on the grid and the projectors on plane waves |
 | `src/amped/pseudopotential_reader/` | Reader for pseudopotential files (UPF); needs only the C++ standard library |
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |
