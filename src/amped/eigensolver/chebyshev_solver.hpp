@@ -26,6 +26,7 @@
 #include "amped/eigensolver/subspace.hpp"
 
 #include <concepts>
+#include <functional>
 #include <stdexcept>
 #include <utility>
 
@@ -74,6 +75,9 @@ public:
     using Block = CoefficientBlock<Complex<Real>>;
     using Eigenvalues = VectorBatch<Real>;
 
+    /// Replaces psi by p(H) psi, as chebyshev_filter does for an interval and a degree.
+    using Filter = std::function<void(const FilterInterval&, int, Block&)>;
+
     /// The bands must have the shape of the coefficient blocks of the workspace.
     /// The Hamiltonian, workspace and linear algebra must outlive the solver.
     /// The linear algebra must have been built for as many matrices per call
@@ -87,6 +91,10 @@ public:
           options_(options),
           precision_(precision) {}
 
+    /// Makes the residuals that prepare() and iterate() return count each band with its weight,
+    /// indexed (band, k-point), for example the electrons it holds. Until then all count alike.
+    void weigh_residual(const VectorBatch<double>& weights) { residual_weights_ = weights; }
+
     /// Turns any linearly independent starting bands into orthonormal ones
     /// with eigenvalues, as iterate() needs them. Returns the residual, as
     /// iterate() does. Padding entries need not be zero; they are set to zero here.
@@ -97,7 +105,7 @@ public:
         orthonormalize(linear_algebra_, workspace_, OrthonormalizeBy::triangular_solve, precision_,
                        psi);
         return rayleigh_ritz(hamiltonian_, linear_algebra_, workspace_, precision_, psi,
-                             eigenvalues);
+                             eigenvalues, residual_weights_);
     }
 
     /// One iteration: filter, orthonormalize, Rayleigh-Ritz.
@@ -107,9 +115,11 @@ public:
     /// iterate(). Both are improved in place; the handle `psi` may afterwards
     /// refer to different memory (see Lease::exchange).
     ///
-    /// Returns the root-mean-square residual per band in hartree (see
-    /// rayleigh_ritz).
-    double iterate(Block& psi, const Eigenvalues& eigenvalues) {
+    /// `filter`, if given, is used in place of chebyshev_filter, for example to work in
+    /// another precision.
+    ///
+    /// Returns the residual in hartree (see rayleigh_ritz).
+    double iterate(Block& psi, const Eigenvalues& eigenvalues, const Filter& filter = {}) {
         require_usable(psi);
         if (!upper_bound_known_) refresh_upper_bound();
         const auto [smallest, largest] = detail::range_of(eigenvalues);
@@ -118,11 +128,15 @@ public:
         if (!(smallest < largest)) {
             throw std::runtime_error("ChebyshevSolver: needs at least two distinct eigenvalues");
         }
-        chebyshev_filter(hamiltonian_, interval, options_.degree, workspace_, psi);
+        if (filter) {
+            filter(interval, options_.degree, psi);
+        } else {
+            chebyshev_filter(hamiltonian_, interval, options_.degree, workspace_, psi);
+        }
         const double norm_spread = filter_amplification(interval, options_.degree);
         orthonormalize(linear_algebra_, workspace_, method_for(psi, norm_spread), precision_, psi);
         return rayleigh_ritz(hamiltonian_, linear_algebra_, workspace_, precision_, psi,
-                             eigenvalues);
+                             eigenvalues, residual_weights_);
     }
 
     /// Recomputes the upper bound of the spectrum. Call it whenever the
@@ -143,7 +157,7 @@ private:
         if (psi.extent(1) < 2) {
             throw std::invalid_argument("ChebyshevSolver: needs at least two bands");
         }
-        if (psi.use_count() != 1) {
+        if (psi.use_count() > 1) {
             throw std::invalid_argument(
                 "ChebyshevSolver: psi must be the only handle to its bands");
         }
@@ -167,6 +181,7 @@ private:
     LinearAlgebra& linear_algebra_;
     ChebyshevOptions options_;
     ProductPrecision precision_;
+    VectorBatch<double> residual_weights_;
     double upper_bound_ = 0;
     bool upper_bound_known_ = false;
 };

@@ -92,6 +92,7 @@ if(AMPED_BUILD_TESTS)
     amped/basis/transfer.test.cpp
     amped/density/density.test.cpp
     amped/eigensolver/chebyshev_solver.test.cpp
+    amped/eigensolver/single_precision_solver.test.cpp
     amped/energy/ewald.test.cpp
     amped/hamiltonian/hamiltonian.test.cpp
     amped/potential/potential.test.cpp

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Hamiltonian and the Chebyshev solver in single precision, as helpers of a
+// calculation whose bands end up in double.
+//
+// On many GPUs single precision is several times faster. It can take over work in two ways:
+//     - The filter alone. Bands in double precision are converted, filtered and converted
+//       back. The filter only has to turn the bands toward the lowest eigenvectors. The
+//       eigenvectors themselves come from the Rayleigh-Ritz step, which stays in double, so
+//       the rounding enters the energy at second order. It does not build up either, because
+//       every iteration starts again from bands in double precision.
+//     - Everything, while the bands are still far from converged.
+//
+// Both work in the scratch memory of the double-precision calculation (WorkspaceLoan). The
+// projectors in single precision are the only array of any size this adds.
+#pragma once
+
+#include "amped/device/workspace_loan.hpp"
+#include "amped/eigensolver/chebyshev_solver.hpp"
+
+namespace amped {
+
+class SinglePrecisionSolver {
+public:
+    /// `local_potential` is the array of the double-precision Hamiltonian, so that both
+    /// always see the same potential. `scratch` is lent out by each use. The basis, the
+    /// scratch and the linear algebra must outlive this object.
+    SinglePrecisionSolver(const PlaneWaveBasis& basis, const NonlocalProjectors& projectors,
+                          const Vector<double>& local_potential, Workspace<double>& scratch,
+                          LinearAlgebra& linear_algebra, const ChebyshevOptions& options)
+        : lender_(scratch),
+          hamiltonian_(built_on_loan(basis, projectors, local_potential, scratch, workspace_,
+                                     linear_algebra)),
+          solver_(hamiltonian_, workspace_, linear_algebra, options) {}
+
+    // The Hamiltonian and the solver refer to the workspace in this object.
+    SinglePrecisionSolver(const SinglePrecisionSolver&) = delete;
+    SinglePrecisionSolver& operator=(const SinglePrecisionSolver&) = delete;
+
+    /// Replaces psi by p(H) psi as chebyshev_filter does, working in single precision.
+    void filter(const FilterInterval& interval, int degree,
+                const CoefficientBlock<Complex<double>>& psi) {
+        const WorkspaceLoan loan = borrow_scratch();
+        const auto lease = workspace_.coefficient_blocks.borrow();
+        CoefficientBlock<Complex<float>> single = lease.view();
+        convert(psi, single);
+        chebyshev_filter(hamiltonian_, interval, degree, workspace_, single);
+        convert(single, psi);
+    }
+
+    /// Gives workspace() its memory, for as long as the returned object lives. Needed to use
+    /// any of the parts below. No double-precision scratch can be borrowed meanwhile.
+    [[nodiscard]] WorkspaceLoan borrow_scratch() { return {lender_, workspace_}; }
+
+    [[nodiscard]] Workspace<float>& workspace() { return workspace_; }
+    [[nodiscard]] const Hamiltonian<float>& hamiltonian() const { return hamiltonian_; }
+    [[nodiscard]] ChebyshevSolver<float>& solver() { return solver_; }
+
+private:
+    /// Building a Hamiltonian plans its FFTs on scratch.
+    static Hamiltonian<float> built_on_loan(const PlaneWaveBasis& basis,
+                                            const NonlocalProjectors& projectors,
+                                            const Vector<double>& local_potential,
+                                            Workspace<double>& lender, Workspace<float>& workspace,
+                                            LinearAlgebra& linear_algebra) {
+        const WorkspaceLoan loan(lender, workspace);
+        return {basis, projectors, local_potential, workspace, linear_algebra};
+    }
+
+    Workspace<double>& lender_;
+    Workspace<float> workspace_;
+    Hamiltonian<float> hamiltonian_;
+    ChebyshevSolver<float> solver_;
+};
+
+}  // namespace amped
