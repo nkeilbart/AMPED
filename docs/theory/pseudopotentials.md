@@ -3,21 +3,28 @@
 The potential that an electron feels from one ion has a local part and a short-ranged
 nonlocal part in separable form [1, 2],
 
-$$\hat V = V_\text{loc}(r) + \sum_{ij} |\beta_i\rangle\, D_{ij}\, \langle\beta_j|,
-\qquad \beta_i(\mathbf r) = \beta_i(r)\, Y_{lm}(\hat{\mathbf r}).$$
+$$\hat V = V_\text{loc}(r) + \sum_{ij} \sum_m
+|\beta_i Y_{l_i m}\rangle\, D_{ij}\, \langle\beta_j Y_{l_j m}|.$$
 
-Far from the nucleus $V_\text{loc}(r)$ approaches $-Z/r$, with $Z$ the number of valence
-electrons.
+Here $i$ and $j$ count the radial functions $\beta_i(r)$ of the file, each with its
+angular momentum $l_i$. A radial function stands for $2 l_i + 1$ projectors, one for each
+spherical harmonic $Y_{l_i m}$. $D_{ij}$ is zero unless $l_i = l_j$. Far from the nucleus
+$V_\text{loc}(r)$ approaches $-Z/r$, with $Z$ the number of valence electrons.
 
 ## Files
 
-AMPED reads the Unified Pseudopotential Format (UPF), version 2. The files store energies
-in rydberg, which the reader converts to hartree. So far it accepts norm-conserving
-pseudopotentials without spin-orbit coupling and refuses all others.
+AMPED reads the Unified Pseudopotential Format (UPF), version 2. So far it accepts
+norm-conserving pseudopotentials without spin-orbit coupling and refuses all others.
 
-The scale of $\beta_i$ is a convention of the program that wrote the file: ONCVPSP
-normalizes the projectors, `ld1.x` does not. $D_{ij}$ is scaled to match, so only the
-products $\beta_i D_{ij} \beta_j$ have a meaning of their own.
+- The files hold $r \beta_i(r)$, not $\beta_i(r)$, and AMPED keeps it that way.
+- Energies in the files are in rydberg. The reader converts $V_\text{loc}$ and $D_{ij}$
+  to hartree and leaves the projectors as they are.
+- The scale of $\beta_i$ is a convention of the program that wrote the file: ONCVPSP
+  normalizes the projectors, `ld1.x` does not. Only the products
+  $\beta_i D_{ij} \beta_j$ can be compared between files.
+
+Code: [`pseudopotential_reader/pseudopotential.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/pseudopotential_reader/pseudopotential.hpp),
+[`pseudopotential_reader/upf.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/pseudopotential_reader/upf.cpp).
 
 ## References
 

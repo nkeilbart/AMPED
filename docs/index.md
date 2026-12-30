@@ -6,15 +6,22 @@ Kokkos and designed for GPUs. It is built for speed and for readability, equally
 The code is under construction. These pages describe what is there so far and grow
 with it. The source is on [GitHub](https://github.com/nkeilbart/AMPED).
 
+- **Using AMPED:** [building](building.md)
+- **Theory:** [plane waves](theory/plane_waves.md),
+  [pseudopotentials](theory/pseudopotentials.md)
+- **Evidence:** [comparisons with other codes](validation.md),
+  [measured performance](performance.md)
+- **Development:** [design](design.md)
+
 ```{toctree}
-:maxdepth: 1
+:hidden:
 :caption: Using AMPED
 
 building
 ```
 
 ```{toctree}
-:maxdepth: 1
+:hidden:
 :caption: Theory
 
 theory/plane_waves
@@ -22,7 +29,7 @@ theory/pseudopotentials
 ```
 
 ```{toctree}
-:maxdepth: 1
+:hidden:
 :caption: Evidence
 
 validation
@@ -30,7 +37,7 @@ performance
 ```
 
 ```{toctree}
-:maxdepth: 1
+:hidden:
 :caption: Development
 
 design

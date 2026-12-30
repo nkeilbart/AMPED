@@ -35,6 +35,8 @@ changes.
 - Each pull request brings its documentation up to date: the equations it adds with
   the papers they come from in `docs/theory/`, and every comparison with another code
   in `docs/validation.md`.
+- A page can link to other pages of `docs/`. Anything else, such as a source file,
+  needs its full address on GitHub.
 - `sphinx-build -W --keep-going docs build-docs` must pass. CI runs it.
 
 ## GPU use

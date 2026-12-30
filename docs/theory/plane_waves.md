@@ -9,6 +9,8 @@ satisfy
 
 $$\mathbf a_i \cdot \mathbf b_j = 2\pi\,\delta_{ij}.$$
 
+Code: [`basis/cell.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/basis/cell.hpp).
+
 ## The basis
 
 At k-point $\mathbf k$ a wave function is expanded as
@@ -23,6 +25,9 @@ Plane waves related by symmetry have the same kinetic energy, but only up to rou
 When the cutoff falls exactly on such a group, a plain comparison would take some and
 leave others. The cutoff therefore has a relative tolerance of $10^{-10}$.
 
+Code: [`basis/plane_waves.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/basis/plane_waves.hpp),
+[`basis/cutoff.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/basis/cutoff.hpp).
+
 ## k-points
 
 Along each reciprocal lattice vector a uniform grid with $N$ divisions has the
@@ -34,6 +39,8 @@ brought into $(-\tfrac12, \tfrac12]$. With shift $s = 0$ it contains the $\Gamma
 with $s = 1$ it is moved by half a step. The grid of Monkhorst and Pack [1] is $s = 0$
 for odd $N$ and $s = 1$ for even $N$. The weights sum to one.
 
+Code: [`basis/kpoints.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/basis/kpoints.hpp).
+
 ## The FFT grid
 
 The density holds products of two wave functions, so its wave vectors are up to twice as
@@ -44,6 +51,8 @@ largest index that occurs.
 A slightly larger grid can have a faster FFT. By default AMPED looks up to a quarter
 above the smallest suitable size along each axis and takes the grid with the lowest
 estimated time; see [which grid sizes are fast](../performance.md#which-grid-sizes-are-fast).
+
+Code: [`basis/fft_grid.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/basis/fft_grid.hpp).
 
 ## References
 

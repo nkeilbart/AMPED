@@ -19,7 +19,7 @@ jobs:
   format:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check the formatting
         run: |
           pipx install clang-format==21.1.8
@@ -28,7 +28,7 @@ jobs:
   cpu:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the libraries
         run: |
           sudo apt-get update
