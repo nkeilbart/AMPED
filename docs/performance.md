@@ -2,7 +2,9 @@
 
 All numbers are *measured* on one NVIDIA RTX 5080 (16 GB) unless stated
 otherwise. They come from the programs in `benchmarks/`, run on an otherwise idle
-card. Each part is timed as it is written.
+card. Each part is timed as it is written. The "raw CUDA" column and the timing of
+Kokkos's multi-dimensional loop come from test programs that are not in this
+repository.
 
 ## Device layer against the raw libraries
 

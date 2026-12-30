@@ -15,13 +15,15 @@ FetchContent_Declare(
   Kokkos
   GIT_REPOSITORY https://github.com/kokkos/kokkos.git
   GIT_TAG 5.3.1
-  GIT_SHALLOW TRUE)
+  GIT_SHALLOW TRUE
+  SYSTEM)
 
 FetchContent_Declare(
   KokkosFFT
   GIT_REPOSITORY https://github.com/kokkos/kokkos-fft.git
   GIT_TAG v2.0.0
-  GIT_SHALLOW TRUE)
+  GIT_SHALLOW TRUE
+  SYSTEM)
 
 FetchContent_MakeAvailable(Kokkos KokkosFFT)
 
@@ -30,7 +32,8 @@ if(AMPED_BUILD_TESTS)
     Catch2
     GIT_REPOSITORY https://github.com/catchorg/Catch2.git
     GIT_TAG v3.16.1
-    GIT_SHALLOW TRUE)
+    GIT_SHALLOW TRUE
+    SYSTEM)
   FetchContent_MakeAvailable(Catch2)
 endif()
 
@@ -39,7 +42,10 @@ if(Kokkos_ENABLE_CUDA)
   find_package(CUDAToolkit REQUIRED)
   set(AMPED_LINEAR_ALGEBRA_BACKEND cuda)
   set(AMPED_LINEAR_ALGEBRA_LIBRARIES CUDA::cublas CUDA::cusolver CUDA::cudart)
+elseif(Kokkos_ENABLE_HIP OR Kokkos_ENABLE_SYCL OR Kokkos_ENABLE_OPENMPTARGET)
+  message(FATAL_ERROR "AMPED has no linear algebra for this GPU backend of Kokkos yet")
 else()
+  set(BLA_SIZEOF_INTEGER 4)  # linear_algebra_host.cpp passes 32-bit integers
   find_package(BLAS REQUIRED)
   find_package(LAPACK REQUIRED)
   set(AMPED_LINEAR_ALGEBRA_BACKEND host)

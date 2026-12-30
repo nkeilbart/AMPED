@@ -4,6 +4,7 @@
 //
 // Both libraries run on the same CUDA stream as Kokkos, so their work is ordered
 // with the Kokkos kernels before and after it.
+#include "amped/device/column_major.hpp"
 #include "amped/device/linear_algebra.hpp"
 #include "amped/device/linear_algebra_checks.hpp"
 
@@ -19,6 +20,8 @@
 namespace amped {
 
 namespace {
+
+using detail::leading_dimension;
 
 void check(cublasStatus_t status, const char* operation) {
     if (status != CUBLAS_STATUS_SUCCESS) {
@@ -220,8 +223,8 @@ void LinearAlgebra::overlap(Input<BandBlock<const S>> left, Input<BandBlock<cons
     // A band block is, in column-major terms, a (coefficients x bands) matrix
     // with one band per column, so the overlap is left^H * right.
     backend_->multiply<S>(adjoint<S>(), left_bands, right_bands, coefficients, left.data(),
-                          coefficients, right.data(), coefficients, overlap.data(), left_bands,
-                          "overlap");
+                          leading_dimension(left), right.data(), leading_dimension(right),
+                          overlap.data(), leading_dimension(overlap), "overlap");
 }
 
 template <Scalar S>
@@ -233,8 +236,8 @@ void LinearAlgebra::rotate(Input<BandBlock<const S>> bands, Input<DenseMatrix<co
     const int bands_out = static_cast<int>(rotated.extent(0));
 
     backend_->multiply<S>(CUBLAS_OP_N, coefficients, bands_out, bands_in, bands.data(),
-                          coefficients, rotation.data(), bands_in, rotated.data(), coefficients,
-                          "rotate");
+                          leading_dimension(bands), rotation.data(), leading_dimension(rotation),
+                          rotated.data(), leading_dimension(rotated), "rotate");
 }
 
 template <Scalar S>
@@ -244,7 +247,7 @@ void LinearAlgebra::cholesky(DenseMatrix<S> matrix) {
     Backend& backend = *backend_;
 
     check(cusolverDnXpotrf(backend.solver, backend.parameters, CUBLAS_FILL_MODE_UPPER, n,
-                           data_type<S>(), matrix.data(), n, data_type<S>(),
+                           data_type<S>(), matrix.data(), leading_dimension(matrix), data_type<S>(),
                            backend.device_scratch.data(), backend.device_scratch.size(),
                            backend.host_scratch.data(), backend.host_scratch.size(),
                            backend.status.data()),
@@ -258,8 +261,8 @@ void LinearAlgebra::solve_upper_triangular(Input<DenseMatrix<const S>> factor, B
     const int coefficients = static_cast<int>(bands.extent(1));
     const int band_count = static_cast<int>(bands.extent(0));
 
-    check(solve_right_upper(backend_->blas, coefficients, band_count, factor.data(), band_count,
-                            bands.data(), coefficients),
+    check(solve_right_upper(backend_->blas, coefficients, band_count, factor.data(),
+                            leading_dimension(factor), bands.data(), leading_dimension(bands)),
           "solve_upper_triangular");
 }
 
@@ -269,11 +272,12 @@ void LinearAlgebra::hermitian_eigensolve(DenseMatrix<S> matrix, Vector<RealOf<S>
     const int n = static_cast<int>(matrix.extent(0));
     Backend& backend = *backend_;
 
-    check(cusolverDnXsyevd(
-              backend.solver, backend.parameters, CUSOLVER_EIG_MODE_VECTOR, CUBLAS_FILL_MODE_UPPER,
-              n, data_type<S>(), matrix.data(), n, data_type<RealOf<S>>(), eigenvalues.data(),
-              data_type<S>(), backend.device_scratch.data(), backend.device_scratch.size(),
-              backend.host_scratch.data(), backend.host_scratch.size(), backend.status.data()),
+    check(cusolverDnXsyevd(backend.solver, backend.parameters, CUSOLVER_EIG_MODE_VECTOR,
+                           CUBLAS_FILL_MODE_UPPER, n, data_type<S>(), matrix.data(),
+                           leading_dimension(matrix), data_type<RealOf<S>>(), eigenvalues.data(),
+                           data_type<S>(), backend.device_scratch.data(),
+                           backend.device_scratch.size(), backend.host_scratch.data(),
+                           backend.host_scratch.size(), backend.status.data()),
           "hermitian_eigensolve");
     backend.check_status("Hermitian eigensolver");
 }

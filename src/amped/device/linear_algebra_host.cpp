@@ -4,6 +4,7 @@
 //
 // The libraries are called through their Fortran interface, which every BLAS and
 // LAPACK implementation provides.
+#include "amped/device/column_major.hpp"
 #include "amped/device/linear_algebra.hpp"
 #include "amped/device/linear_algebra_checks.hpp"
 
@@ -58,6 +59,8 @@ namespace amped {
 
 namespace {
 
+using detail::leading_dimension;
+
 void check_status(int info, const char* operation) {
     if (info != 0) {
         throw std::runtime_error(std::string("LAPACK ") + operation + " did not succeed, info " +
@@ -103,17 +106,17 @@ void solve_right_upper(int rows, int columns, const S* r, int r_stride, S* b, in
 }
 
 template <Scalar S>
-int factorize_upper(int n, S* a) {
+int factorize_upper(int n, S* a, int lda) {
     const char upper = 'U';
     int info = 0;
     if constexpr (std::same_as<S, float>) {
-        spotrf_(&upper, &n, a, &n, &info);
+        spotrf_(&upper, &n, a, &lda, &info);
     } else if constexpr (std::same_as<S, double>) {
-        dpotrf_(&upper, &n, a, &n, &info);
+        dpotrf_(&upper, &n, a, &lda, &info);
     } else if constexpr (std::same_as<S, Complex<float>>) {
-        cpotrf_(&upper, &n, a, &n, &info);
+        cpotrf_(&upper, &n, a, &lda, &info);
     } else {
-        zpotrf_(&upper, &n, a, &n, &info);
+        zpotrf_(&upper, &n, a, &lda, &info);
     }
     return info;
 }
@@ -138,7 +141,7 @@ struct LinearAlgebra::Backend {
           integer_work(3 + 5 * n) {}
 
     template <Scalar S>
-    int eigensolve(int n, S* a, RealOf<S>* w) {
+    int eigensolve(int n, S* a, int lda, RealOf<S>* w) {
         const char vectors = 'V';
         const char upper = 'U';
         const int work_size = static_cast<int>(work.size());
@@ -148,16 +151,16 @@ struct LinearAlgebra::Backend {
         auto* scratch = reinterpret_cast<S*>(work.data());
         auto* real_scratch = reinterpret_cast<RealOf<S>*>(real_work.data());
         if constexpr (std::same_as<S, float>) {
-            ssyevd_(&vectors, &upper, &n, a, &n, w, scratch, &work_size, integer_work.data(),
+            ssyevd_(&vectors, &upper, &n, a, &lda, w, scratch, &work_size, integer_work.data(),
                     &integer_work_size, &info);
         } else if constexpr (std::same_as<S, double>) {
-            dsyevd_(&vectors, &upper, &n, a, &n, w, scratch, &work_size, integer_work.data(),
+            dsyevd_(&vectors, &upper, &n, a, &lda, w, scratch, &work_size, integer_work.data(),
                     &integer_work_size, &info);
         } else if constexpr (std::same_as<S, Complex<float>>) {
-            cheevd_(&vectors, &upper, &n, a, &n, w, scratch, &work_size, real_scratch,
+            cheevd_(&vectors, &upper, &n, a, &lda, w, scratch, &work_size, real_scratch,
                     &real_work_size, integer_work.data(), &integer_work_size, &info);
         } else {
-            zheevd_(&vectors, &upper, &n, a, &n, w, scratch, &work_size, real_scratch,
+            zheevd_(&vectors, &upper, &n, a, &lda, w, scratch, &work_size, real_scratch,
                     &real_work_size, integer_work.data(), &integer_work_size, &info);
         }
         return info;
@@ -166,6 +169,9 @@ struct LinearAlgebra::Backend {
 
 LinearAlgebra::LinearAlgebra(int max_dimension) {
     detail::require(max_dimension > 0, "LinearAlgebra: max_dimension must be positive");
+    // The eigensolver takes the size of its scratch, 1 + 6 n + 2 n^2, as an int.
+    detail::require(max_dimension <= 32766,
+                    "LinearAlgebra: max_dimension is too large for LAPACK's eigensolver");
     backend_ = std::make_unique<Backend>(static_cast<std::size_t>(max_dimension));
 }
 
@@ -182,8 +188,9 @@ void LinearAlgebra::overlap(Input<BandBlock<const S>> left, Input<BandBlock<cons
     // A band block is, in column-major terms, a (coefficients x bands) matrix
     // with one band per column, so the overlap is left^H * right.
     const char adjoint = is_complex<S> ? 'C' : 'T';
-    multiply<S>(adjoint, left_bands, right_bands, coefficients, left.data(), coefficients,
-                right.data(), coefficients, overlap.data(), left_bands);
+    multiply<S>(adjoint, left_bands, right_bands, coefficients, left.data(),
+                leading_dimension(left), right.data(), leading_dimension(right), overlap.data(),
+                leading_dimension(overlap));
 }
 
 template <Scalar S>
@@ -194,15 +201,17 @@ void LinearAlgebra::rotate(Input<BandBlock<const S>> bands, Input<DenseMatrix<co
     const int bands_in = static_cast<int>(bands.extent(0));
     const int bands_out = static_cast<int>(rotated.extent(0));
 
-    multiply<S>('N', coefficients, bands_out, bands_in, bands.data(), coefficients, rotation.data(),
-                bands_in, rotated.data(), coefficients);
+    multiply<S>('N', coefficients, bands_out, bands_in, bands.data(), leading_dimension(bands),
+                rotation.data(), leading_dimension(rotation), rotated.data(),
+                leading_dimension(rotated));
 }
 
 template <Scalar S>
 void LinearAlgebra::cholesky(DenseMatrix<S> matrix) {
     detail::require_factorization_fits(matrix, backend_->max_dimension);
     const int n = static_cast<int>(matrix.extent(0));
-    check_status(factorize_upper<S>(n, matrix.data()), "Cholesky factorization");
+    check_status(factorize_upper<S>(n, matrix.data(), leading_dimension(matrix)),
+                 "Cholesky factorization");
 }
 
 template <Scalar S>
@@ -210,16 +219,17 @@ void LinearAlgebra::solve_upper_triangular(Input<DenseMatrix<const S>> factor, B
     detail::require_triangular_solve_fits(factor, bands);
     const int coefficients = static_cast<int>(bands.extent(1));
     const int band_count = static_cast<int>(bands.extent(0));
-    solve_right_upper<S>(coefficients, band_count, factor.data(), band_count, bands.data(),
-                         coefficients);
+    solve_right_upper<S>(coefficients, band_count, factor.data(), leading_dimension(factor),
+                         bands.data(), leading_dimension(bands));
 }
 
 template <Scalar S>
 void LinearAlgebra::hermitian_eigensolve(DenseMatrix<S> matrix, Vector<RealOf<S>> eigenvalues) {
     detail::require_eigensolve_fits(matrix, eigenvalues, backend_->max_dimension);
     const int n = static_cast<int>(matrix.extent(0));
-    check_status(backend_->eigensolve<S>(n, matrix.data(), eigenvalues.data()),
-                 "Hermitian eigensolver");
+    check_status(
+        backend_->eigensolve<S>(n, matrix.data(), leading_dimension(matrix), eigenvalues.data()),
+        "Hermitian eigensolver");
 }
 
 // The interface is implemented for exactly these four scalar types.

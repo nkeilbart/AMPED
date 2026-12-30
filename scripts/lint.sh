@@ -23,6 +23,8 @@
 # CUDA headers.
 set -uo pipefail
 
+cd "$(dirname "$0")/.."
+
 fix=false
 changed=false
 base=HEAD
@@ -44,8 +46,6 @@ while [ $# -gt 0 ]; do
 done
 build=${1:-build-cpu}
 jobs=${LINT_JOBS:-2}
-
-cd "$(dirname "$0")/.."
 
 # Without these checks a missing tool or build would look like a clean result.
 for tool in clang-format clang-tidy; do
@@ -93,7 +93,20 @@ affected_by() {
 if $fix; then
     clang-format -i $sources
 fi
-unformatted=$(clang-format --dry-run $sources 2>&1 | grep -c 'warning:' || true)
+# A tool that fails without naming a place in the sources did not run properly.
+stop_unless_ran() {
+    local tool=$1 status=$2 found=$3 output=$4
+    if [ "$status" -ne 0 ] && [ -z "$found" ]; then
+        echo "lint.sh: $tool failed:" >&2
+        echo "$output" >&2
+        exit 2
+    fi
+}
+
+format_output=$(clang-format --dry-run $sources 2>&1)
+format_status=$?
+unformatted=$(echo "$format_output" | grep -c 'warning:' || true)
+stop_unless_ran clang-format $format_status "" "$format_output"
 echo "formatting: $unformatted places differ from .clang-format"
 
 checked=$sources
@@ -106,8 +119,10 @@ if $changed; then
 fi
 findings=""
 if [ -n "$checked" ]; then
-    findings=$(echo "$checked" | xargs -P "$jobs" -n 1 clang-tidy -p "$build" --quiet 2>/dev/null |
-        grep -E 'warning:|error:' | grep -v '_deps/' | sort -u)
+    tidy_output=$(echo "$checked" | xargs -P "$jobs" -n 1 clang-tidy -p "$build" --quiet 2>&1)
+    tidy_status=$?
+    findings=$(echo "$tidy_output" | grep -E 'warning:|error:' | grep -v '_deps/' | sort -u)
+    stop_unless_ran clang-tidy $tidy_status "$findings" "$tidy_output"
 fi
 count=$(echo -n "$findings" | grep -c . || true)
 echo "static checks: $count findings"
