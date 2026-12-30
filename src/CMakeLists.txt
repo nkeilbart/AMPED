@@ -1,4 +1,4 @@
-# The device layer: the only code that touches Kokkos or vendor libraries directly.
+# The device layer: the only code that calls vendor libraries.
 add_library(
   amped_device
   amped/device/allocation_counter.cpp

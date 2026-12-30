@@ -53,9 +53,12 @@ changes.
 
 ## Architecture rules
 
-- Only `src/amped/device/` may include Kokkos or vendor library headers
-  directly. Everything else goes through the device layer: loops are written
-  with `for_each`, `sum_over` and `max_over` from `device/parallel.hpp`.
+- Only `src/amped/device/` calls vendor libraries (cuBLAS, cuSOLVER, BLAS and
+  so on). A timing program may, to measure one of them.
+- Loops are written with `for_each`, `sum_over` and `max_over` from
+  `device/parallel.hpp`, and arrays are the types of `device/types.hpp`.
+- Beyond that, any code may use Kokkos where it serves well: its math
+  functions, `deep_copy` at setup, `fence`, timers.
 - Modules depend one way, in the order listed in `docs/design.md`.
 - Every interface operates on a whole block of bands and k-points, never on one
   band or one grid point.
