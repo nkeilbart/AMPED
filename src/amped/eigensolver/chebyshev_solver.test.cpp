@@ -167,6 +167,16 @@ double chebyshev_polynomial(int n, double x) {
     return x < 0 && n % 2 == 1 ? -value : value;
 }
 
+TEST_CASE("the degree is lowered until the filter is weak enough", "[eigensolver]") {
+    // The lowest state lies at -3 on the scale where the damped interval is -1 to 1, and
+    // T_1, T_2, T_3 and T_4 are 3, 17, 99 and 577 in size there.
+    const FilterInterval interval{.damped_from = 2, .damped_to = 4, .lowest = 0};
+    REQUIRE(degree_within(interval, 10, 100) == 3);
+    REQUIRE(degree_within(interval, 10, 98) == 2);
+    REQUIRE(degree_within(interval, 2, 100) == 2);
+    REQUIRE(degree_within(interval, 10, 1) == 1);
+}
+
 TEST_CASE("the filter multiplies each eigenvector by the scaled Chebyshev polynomial",
           "[eigensolver]") {
     const System system;

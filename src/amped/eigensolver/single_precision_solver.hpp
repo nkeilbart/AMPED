@@ -49,7 +49,8 @@ public:
     }
 
     /// Gives workspace() its memory, for as long as the returned object lives. Needed to use
-    /// any of the parts below. No double-precision scratch can be borrowed meanwhile.
+    /// any of the parts below. No double-precision scratch can be borrowed meanwhile. What is
+    /// borrowed from workspace() must be returned before the loan ends.
     [[nodiscard]] WorkspaceLoan borrow_scratch() { return {lender_, workspace_}; }
 
     [[nodiscard]] Workspace<float>& workspace() { return workspace_; }

@@ -25,8 +25,10 @@
 #include "amped/eigensolver/spectrum_bound.hpp"
 #include "amped/eigensolver/subspace.hpp"
 
+#include <cmath>
 #include <concepts>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -34,10 +36,7 @@ namespace amped {
 
 struct ChebyshevOptions {
     /// Degree of the filter polynomial: applications of H per band and iteration.
-    ///
-    /// In single precision keep it at 20 or below. A higher degree can make the filtered
-    /// bands so nearly dependent that they cannot be orthonormalized; at 30 that has
-    /// been seen to end in an exception.
+    /// The solver uses a lower one where this would be too strong (see iterate()).
     int degree = 10;
 
     /// Lanczos steps for the upper bound of the spectrum. A handful suffices,
@@ -115,6 +114,10 @@ public:
     /// iterate(). Both are improved in place; the handle `psi` may afterwards
     /// refer to different memory (see Lease::exchange).
     ///
+    /// The stronger the filter, the more all bands turn toward the lowest state. A Cholesky
+    /// factorization can only separate them if the square of the amplification times the
+    /// rounding error is below one, so the degree is lowered where it would not be.
+    ///
     /// `filter`, if given, is used in place of chebyshev_filter, for example to work in
     /// another precision.
     ///
@@ -128,12 +131,14 @@ public:
         if (!(smallest < largest)) {
             throw std::runtime_error("ChebyshevSolver: needs at least two distinct eigenvalues");
         }
+        const double strongest = 1 / std::sqrt(std::numeric_limits<Real>::epsilon());
+        const int degree = degree_within(interval, options_.degree, strongest);
         if (filter) {
-            filter(interval, options_.degree, psi);
+            filter(interval, degree, psi);
         } else {
-            chebyshev_filter(hamiltonian_, interval, options_.degree, workspace_, psi);
+            chebyshev_filter(hamiltonian_, interval, degree, workspace_, psi);
         }
-        const double norm_spread = filter_amplification(interval, options_.degree);
+        const double norm_spread = filter_amplification(interval, degree);
         orthonormalize(linear_algebra_, workspace_, method_for(psi, norm_spread), precision_, psi);
         return rayleigh_ritz(hamiltonian_, linear_algebra_, workspace_, precision_, psi,
                              eigenvalues, residual_weights_);

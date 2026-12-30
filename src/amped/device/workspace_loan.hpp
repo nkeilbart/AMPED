@@ -7,8 +7,9 @@
 // own: an array of doubles has room for two arrays of floats with the same extents.
 //
 // While a loan lasts, nothing can be borrowed from the double-precision workspace. When it
-// ends, nothing can be borrowed from the single-precision one. A mistake is therefore an
-// exception and not overwritten data.
+// ends, nothing can be borrowed from the single-precision one: either is an exception. Ending a
+// loan while its arrays are still borrowed stops the program. A copy of an array that outlives
+// its lease is not noticed, as with any scratch.
 #pragma once
 
 #include "amped/device/workspace.hpp"
@@ -35,7 +36,10 @@ public:
         }
         borrower_.take_over(std::move(arrays));
     }
-    ~PoolLoan() { borrower_.take_over({}); }
+    ~PoolLoan() {
+        if (borrower_.any_in_use()) Kokkos::abort("WorkspaceLoan: ended with arrays in use");
+        borrower_.take_over({});
+    }
 
     PoolLoan(const PoolLoan&) = delete;
     PoolLoan& operator=(const PoolLoan&) = delete;

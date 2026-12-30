@@ -11,6 +11,7 @@
 
 #include "amped/device/types.hpp"
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <string>
@@ -96,6 +97,10 @@ public:
     void take_over(std::vector<ViewType> arrays) {
         views_ = std::move(arrays);
         in_use_.assign(views_.size(), false);
+    }
+
+    [[nodiscard]] bool any_in_use() const {
+        return std::ranges::find(in_use_, true) != in_use_.end();
     }
 
     [[nodiscard]] int size() const { return static_cast<int>(views_.size()); }
