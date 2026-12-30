@@ -127,8 +127,9 @@ void combine(const DensityGrid& grid, const MixingHistory& history, const Mixing
                 // Twice every G but zero stands for G and -G: the real part of the sum over
                 // half of the vectors is then the density.
                 const double copies = g_squared == 0 ? 1 : 2;
+                // None at G = 0, so that the number of electrons stays exactly the same.
                 const double damped_step =
-                    g_squared == 0 ? step : step * g_squared / (g_squared + damped_below);
+                    g_squared == 0 ? 0 : step * g_squared / (g_squared + damped_below);
                 coefficients(0, 0, g) +=
                     copies * weight * (inputs(slot, i) + damped_step * residuals(slot, i));
             });

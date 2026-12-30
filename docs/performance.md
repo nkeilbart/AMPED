@@ -221,6 +221,9 @@ and number of bands, one process.
 | AMPED, double, density to 1e-7 | 14 | 9.8 s | | 0.85 GB |
 | Quantum ESPRESSO, double, to 1e-12 Ry | 19 | 7.8 s | | 1.4 GB |
 
+The total energy of the single-precision run moves by about 1e-5 Ry from step to step, so it
+is good to about that much here.
+
 In double precision AMPED is the slower one, although it stops at a looser tolerance.
 Applying the Hamiltonian takes most of the time, 11 times per band and iteration. Single
 precision is about nine times faster per iteration: this card does matrix products about 20

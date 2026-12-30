@@ -25,11 +25,12 @@ using Amplitudes = std::array<double, wave_count>;
 constexpr double mean_density = 0.05;
 
 /// Densities made of a few cosine waves,
-///     n(r) = mean + sum_w a_w cos(2 pi m_w . f),
+///     n(r) = mean + sum_w a_w cos(2 pi m_w . f + phase_w),
 /// at the fractional coordinates f. They are described by their amplitudes a_w.
 struct Waves {
     static constexpr std::array<std::array<int, 3>, wave_count> miller = {
         {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, -1, 0}, {1, 0, 2}}};
+    static constexpr Amplitudes phase = {0.0, 0.7, 1.4, 2.1, 2.8};
 
     Cell cell{{{{6.0, 0.3, 0.0}, {0.0, 5.0, 0.4}, {0.2, 0.0, 7.0}}}};
     double cutoff = 6.0;
@@ -40,7 +41,15 @@ struct Waves {
         const double turns = static_cast<double>(miller[w][0] * x) / shape[0] +
                              static_cast<double>(miller[w][1] * y) / shape[1] +
                              static_cast<double>(miller[w][2] * z) / shape[2];
-        return std::cos(2 * std::numbers::pi * turns);
+        return std::cos(2 * std::numbers::pi * turns + phase[w]);
+    }
+
+    /// |G|^2 of a wave, in 1/bohr^2.
+    [[nodiscard]] double g_squared(int w) const {
+        const Vector3 g =
+            cell.wave_vector({static_cast<double>(miller[w][0]), static_cast<double>(miller[w][1]),
+                              static_cast<double>(miller[w][2])});
+        return dot(g, g);
     }
 
     void set(const Vector<double>& density, const Amplitudes& amplitudes) const {
@@ -130,10 +139,7 @@ TEST_CASE("the first mixing step moves a fraction of the way to the output", "[m
 
         const Amplitudes mixed = waves.amplitudes(input);
         for (int w = 0; w < wave_count; ++w) {
-            const auto& m = Waves::miller[w];
-            const Vector3 g = waves.cell.wave_vector(
-                {static_cast<double>(m[0]), static_cast<double>(m[1]), static_cast<double>(m[2])});
-            const double step = 0.25 * dot(g, g) / (dot(g, g) + q * q);
+            const double step = 0.25 * waves.g_squared(w) / (waves.g_squared(w) + q * q);
             REQUIRE(mixed[w] == Approx(before[w] + step * (target[w] - before[w])).margin(1e-14));
         }
         // The number of electrons stays.
@@ -141,6 +147,41 @@ TEST_CASE("the first mixing step moves a fraction of the way to the output", "[m
         double sum = 0;
         for (std::size_t i = 0; i < host.extent(0); ++i) sum += host(i);
         REQUIRE(sum / static_cast<double>(host.extent(0)) == Approx(mean_density).epsilon(1e-12));
+    }
+}
+
+TEST_CASE("the combination has the smallest electrostatic energy", "[mixer]") {
+    // Two iterations with residuals R and S. The energy of c R + (1 - c) S,
+    // sum_w |c R_w + (1 - c) S_w|^2 / G_w^2 up to a factor, is smallest for
+    //     c = sum_w S_w (S_w - R_w) / G_w^2  /  sum_w (S_w - R_w)^2 / G_w^2.
+    const Waves waves;
+    const Amplitudes first_input = {0.01, 0.0, 0.02, 0.0, -0.01};
+    const Amplitudes second_input = {0.0, 0.01, 0.01, 0.02, 0.0};
+    const Amplitudes r = {0.010, -0.004, 0.006, 0.002, 0.012};
+    const Amplitudes s = {-0.003, 0.007, 0.005, -0.009, 0.004};
+    const auto sum = [](const Amplitudes& a, const Amplitudes& b) {
+        Amplitudes result{};
+        for (int w = 0; w < wave_count; ++w) result[w] = a[w] + b[w];
+        return result;
+    };
+    constexpr double step = 0.5;
+    PulayMixer mixer(waves.grid, {.step = step, .damping_wave_vector = 0});
+    mixer.mix(waves.density(first_input), waves.density(sum(first_input, r)));
+    const Vector<double> input = waves.density(second_input);
+    mixer.mix(input, waves.density(sum(second_input, s)));
+
+    double numerator = 0;
+    double denominator = 0;
+    for (int w = 0; w < wave_count; ++w) {
+        numerator += s[w] * (s[w] - r[w]) / waves.g_squared(w);
+        denominator += (s[w] - r[w]) * (s[w] - r[w]) / waves.g_squared(w);
+    }
+    const double c = numerator / denominator;
+    const Amplitudes mixed = waves.amplitudes(input);
+    for (int w = 0; w < wave_count; ++w) {
+        const double expected =
+            c * (first_input[w] + step * r[w]) + (1 - c) * (second_input[w] + step * s[w]);
+        REQUIRE(mixed[w] == Approx(expected).margin(1e-13));
     }
 }
 

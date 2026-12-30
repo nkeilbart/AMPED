@@ -130,8 +130,11 @@ public:
         local_pseudopotential(system.density_grid.basis(), system.atoms, system.pseudopotentials,
                               ion_potential_);
         if (!(electrons_ > 0)) throw std::invalid_argument("GroundState: no electrons");
-        if (system.basis.grid() != system.density_grid.basis().grid()) {
-            throw std::invalid_argument("GroundState: the bands and the density need one grid");
+        const PlaneWaveBasis& density_basis = system.density_grid.basis();
+        if (system.basis.grid() != density_basis.grid() ||
+            system.basis.cell().lattice_vectors() != density_basis.cell().lattice_vectors()) {
+            throw std::invalid_argument(
+                "GroundState: the bands and the density need the same cell and grid");
         }
     }
 

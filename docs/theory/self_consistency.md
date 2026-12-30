@@ -44,7 +44,7 @@ $$E_\text{Ewald} = \frac12\sum_{ij\mathbf R}{}' Z_i Z_j\,\frac{\operatorname{erf
  - \frac{\eta}{\sqrt\pi}\sum_i Z_i^2 - \frac{\pi}{2\Omega\eta^2}\Big(\sum_i Z_i\Big)^2,$$
 
 with $d = |\boldsymbol\tau_i - \boldsymbol\tau_j + \mathbf R|$. The result does not depend on
-$\eta$. Both sums run until their terms are below the rounding of double precision. Positions
+$\eta$. Both sums run until the dropped terms are below the rounding of double precision. Positions
 may lie outside the cell: the nearest periodic image is used.
 
 Code: [`energy/ewald.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/energy/ewald.cpp).
