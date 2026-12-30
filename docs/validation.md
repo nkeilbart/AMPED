@@ -18,7 +18,8 @@ the same cell, cutoff and pseudopotential file.
 | One turn of the self-consistent loop: the potential of that density, its bands, and their density | The same | Occupied eigenvalues within 7e-10 Ry; density within 1.5e-9 of at most 0.093 electrons per bohr³ |
 
 The first two are unit tests, in `src/amped/basis/plane_waves.test.cpp`. They compare
-with numbers that `pw.x` printed. To run only the tests of this kind:
+with numbers that `pw.x` printed. A unit test in `src/amped/xc/xc.test.cpp` compares the LDA and
+PBE functionals with Quantum ESPRESSO at six densities, to 12 digits. To run only the tests of this kind:
 
 ```sh
 build-cpu/src/amped_tests "[validation]"

@@ -66,7 +66,8 @@ $a = a_x + i a_y$,
 $$(\partial_x + i\,\partial_y) f = (\nabla f)_x + i\,(\nabla f)_y, \qquad
 \mathrm{Re}\,(\partial_x - i\,\partial_y)\,a = \partial_x a_x + \partial_y a_y .$$
 
-A potential with gradients takes 6 FFTs and the memory of 2 complex fields.
+A potential with gradients takes 6 FFTs, and scratch for 2 complex fields with their
+plane-wave coefficients.
 
 **The first parameter of PW92.** The paper prints 0.031091, a rounding of
 $(1-\ln 2)/\pi^2 = 0.0310907$. The default is the printed value, as in Quantum ESPRESSO.

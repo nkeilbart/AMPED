@@ -8,6 +8,7 @@
 #include <cmath>
 #include <numbers>
 #include <utility>
+#include <vector>
 
 namespace amped::xc_test {
 
@@ -67,6 +68,65 @@ TEST_CASE("PW92 correlation reproduces the published energies", "[xc]") {
     REQUIRE(std::abs(xc::pw92_correlation_per_electron(1.0).value + 0.0598) < tolerance);
     REQUIRE(std::abs(xc::pw92_correlation_per_electron(2.0).value + 0.0448) < tolerance);
     REQUIRE(std::abs(xc::pw92_correlation_per_electron(5.0).value + 0.0282) < tolerance);
+}
+
+TEST_CASE("the functionals agree with Quantum ESPRESSO", "[xc][validation]") {
+    // Computed with the routines xc and xc_gcx of version 7.6, in hartree and bohr. The
+    // reduced gradients s^2 are 1, 4, 0.25, 1, 0.5 and 2.
+    struct Reference {
+        double density;
+        double sigma;
+        xc::Point lda;
+        xc::Point pbe;
+    };
+    const std::vector<Reference> references = {
+        {.density = 0.0001,
+         .sigma = 8.247848038455759e-10,
+         .lda = {.energy = -4.959709060924124e-06, .d_density = -0.0645047239230809, .d_sigma = 0},
+         .pbe = {.energy = -4.934902470548128e-06,
+                 .d_density = -0.06448777931999994,
+                 .d_sigma = 3.712111476078803}},
+        {.density = 0.001,
+         .sigma = 1.5313246942878913e-06,
+         .lda = {.energy = -9.879197777605856e-05, .d_density = -0.12828790027837844, .d_sigma = 0},
+         .pbe = {.energy = -0.00010809477518045764,
+                 .d_density = -0.11592601628532836,
+                 .d_sigma = -6.693244789940713}},
+        {.density = 0.01,
+         .sigma = 4.442362466286834e-05,
+         .lda = {.energy = -0.001968153659812815, .d_density = -0.2560329456429933, .d_sigma = 0},
+         .pbe = {.energy = -0.001973788226311822,
+                 .d_density = -0.2542505116932537,
+                 .d_sigma = -0.2387592516308059}},
+        {.density = 0.03,
+         .sigma = 0.0033265749660904703,
+         .lda = {.energy = -0.008228479040932319, .d_density = -0.3575143732501891, .d_sigma = 0},
+         .pbe = {.energy = -0.008604080186700728,
+                 .d_density = -0.33115467242166097,
+                 .d_sigma = -0.15645293304977542}},
+        {.density = 0.3,
+         .sigma = 0.772029714931378,
+         .lda = {.energy = -0.16678679195078164, .d_density = -0.7285421415961784, .d_sigma = 0},
+         .pbe = {.energy = -0.17203948501419827,
+                 .d_density = -0.6898406817793354,
+                 .d_sigma = -0.00958347676442748}},
+        {.density = 3.0,
+         .sigma = 1433.377913123055,
+         .lda = {.energy = -3.4370210886750234, .d_density = -1.5093780250530253, .d_sigma = 0},
+         .pbe = {.energy = -4.129708110067633,
+                 .d_density = -1.3417282788699434,
+                 .d_sigma = -0.00038503554028644133}},
+    };
+    const auto require_equal = [](const xc::Point& actual, const xc::Point& expected) {
+        REQUIRE(actual.energy == Approx(expected.energy).epsilon(1e-12));
+        REQUIRE(actual.d_density == Approx(expected.d_density).epsilon(1e-12));
+        REQUIRE(actual.d_sigma == Approx(expected.d_sigma).epsilon(1e-10));
+    };
+    for (const Reference& r : references) {
+        CAPTURE(r.density);
+        require_equal(xc::evaluate(xc::Functional::lda, r.density, r.sigma), r.lda);
+        require_equal(xc::evaluate(xc::Functional::pbe, r.density, r.sigma), r.pbe);
+    }
 }
 
 TEST_CASE("PBE reduces to the LDA for a uniform density", "[xc]") {

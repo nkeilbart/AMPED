@@ -165,12 +165,13 @@ TEST_CASE("the starting density is the sum of the atomic densities", "[density]"
                                    std::exp(-r * r / (2 * width * width)));
     }
 
-    const Cell cell({{{9.0, 0.0, 0.0}, {0.0, 8.0, 0.0}, {0.0, 0.0, 10.0}}});
+    // Both atoms sit on grid points of a skewed cell, at (3, 5, 7) and half a cell away.
+    const Cell cell({{{9.0, 0.5, 0.0}, {0.0, 8.0, 0.7}, {1.0, 0.0, 10.0}}});
     const double cutoff = 30.0;
     const GridShape shape = fft_grid_for(cell, cutoff);
     const DensityGrid grid(cell, shape, cutoff);
-    // The first atom sits on the grid point at the origin.
-    const Atoms atoms({0, 0}, {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}});
+    const Vector3 first{3.0 / shape[0], 5.0 / shape[1], 7.0 / shape[2]};
+    const Atoms atoms({0, 0}, {first, {first[0] + 0.5, first[1] + 0.5, first[2] + 0.5}});
     Vector<double> density("density", grid.point_count());
 
     atomic_starting_density(grid, atoms, {p}, density);
@@ -181,9 +182,9 @@ TEST_CASE("the starting density is the sum of the atomic densities", "[density]"
     double smallest = values(0);
     for (std::size_t i = 0; i < values.extent(0); ++i) smallest = std::min(smallest, values(i));
     REQUIRE(smallest >= 0);
-    // At the first atom the density is its own peak; the other atom is more
-    // than eight widths away and adds nothing visible.
-    REQUIRE(values(0) == Approx(peak).epsilon(1e-4));
+    // At an atom the density is its own peak; the other atom is more than eight widths
+    // away and adds nothing visible.
+    REQUIRE(values((3 * shape[1] + 5) * shape[2] + 7) == Approx(peak).epsilon(1e-4));
 }
 
 TEST_CASE("a species without an atomic density starts uniform", "[density]") {

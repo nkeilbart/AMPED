@@ -10,6 +10,9 @@
 
 #include "amped/device/parallel.hpp"
 
+#ifdef AMPED_XC_FUNCTION
+#error "include potential/device_xc.hpp, not the headers of amped/xc"
+#endif
 #define AMPED_XC_FUNCTION AMPED_DEVICE_FUNCTION
 
 #include "amped/xc/evaluate.hpp"

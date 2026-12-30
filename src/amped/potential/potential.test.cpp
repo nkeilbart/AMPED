@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
@@ -55,11 +56,23 @@ double grid_sum(const Vector<double>& a, const Vector<double>& b) {
 }
 
 /// A smooth, positive density that varies along all three axes.
-Vector<double> sample_density(const Setup& setup, double shift = 0) {
+Vector<double> sample_density(const Setup& setup) {
     return on_grid(setup, [&](double u, double v, double w) {
         return 0.05 * (1 + 0.3 * std::cos(two_pi * u) + 0.2 * std::sin(two_pi * v) +
-                       0.25 * std::cos(two_pi * (u + 2 * w))) +
-               shift * (std::cos(two_pi * u) + 0.5 * std::sin(two_pi * (u + v + 2 * w)));
+                       0.25 * std::cos(two_pi * (u + 2 * w)));
+    });
+}
+
+/// The density of a compact cloud of charge, 1e-7 electrons per bohr^3 far from it.
+/// Every value is multiplied by its own random number between 1 - change and 1 + change.
+Vector<double> cloud_density(const Setup& setup, double change) {
+    std::mt19937 generator(5);
+    std::uniform_real_distribution<double> random(-1, 1);
+    const auto squared_sine = [](double x) { return std::pow(std::sin(two_pi / 2 * x), 2); };
+    return on_grid(setup, [&](double u, double v, double w) {
+        const double distance =
+            squared_sine(u - 0.3) + squared_sine(v - 0.6) + squared_sine(w - 0.2);
+        return (1e-7 + 0.3 * std::exp(-40 * distance)) * (1 + change * random(generator));
     });
 }
 
@@ -106,12 +119,11 @@ TEST_CASE("the Hartree energy is half the integral of potential times density", 
         Approx(0.5 * setup.grid.volume_per_point() * grid_sum(potential, density)).epsilon(1e-12));
 }
 
-TEST_CASE("the LDA of a uniform density is the functional at that density", "[potential]") {
+TEST_CASE("the energy and potential of a uniform density are those of the LDA", "[potential]") {
     const Setup setup;
     const double n = 0.03;
     const Vector<double> density = on_grid(setup, [&](double, double, double) { return n; });
-    Vector<double> potential("potential", density.extent(0));
-    fill("offset", potential, -0.5);
+    const Vector<double> potential("potential", density.extent(0));
 
     for (const auto functional : {xc::Functional::lda, xc::Functional::pbe}) {
         fill("offset", potential, -0.5);
@@ -126,13 +138,13 @@ TEST_CASE("the LDA of a uniform density is the functional at that density", "[po
 
 TEST_CASE("the exchange-correlation potential is the derivative of the energy", "[potential]") {
     // For a small change dn of the density, E[n + dn] - E[n - dn] must equal
-    // twice the integral of V_xc dn. This checks the gradient correction of
-    // the potential, sign and all, against the energy alone.
+    // twice the integral of V_xc dn. The change is random, so that an error of the
+    // potential at any point shows, and the density has thin regions.
     const Setup setup;
-    const double step = 1e-5;
-    const Vector<double> density = sample_density(setup);
-    const Vector<double> raised = sample_density(setup, step);
-    const Vector<double> lowered = sample_density(setup, -step);
+    const double step = 1e-4;
+    const Vector<double> density = cloud_density(setup, 0);
+    const Vector<double> raised = cloud_density(setup, step);
+    const Vector<double> lowered = cloud_density(setup, -step);
 
     for (const auto functional : {xc::Functional::lda, xc::Functional::pbe}) {
         Vector<double> potential("potential", density.extent(0));
@@ -151,7 +163,7 @@ TEST_CASE("the exchange-correlation potential is the derivative of the energy", 
 
 TEST_CASE("the gradient correction lowers the energy of a varying density", "[potential]") {
     // PBE binds a nonuniform density more strongly than the LDA through
-    // exchange; for this density the difference is a few percent.
+    // exchange. For this density the difference is below 20 %.
     const Setup setup;
     const Vector<double> density = sample_density(setup);
     Vector<double> unused("unused", density.extent(0));

@@ -14,8 +14,8 @@
 // of a vector share one field: the pair (a_x, a_y) is stored as a_x + i a_y. Then
 //     the gradient of f is the pair (d/dx + i d/dy) f,
 //     the divergence of a is the real part of (d/dx - i d/dy)(a_x + i a_y);
-// the imaginary part of the latter is da_y/dx - da_x/dy. This halves the memory, and one
-// evaluation takes 6 FFTs instead of 8.
+// the imaginary part of the latter is da_y/dx - da_x/dy. One evaluation takes 6 FFTs instead
+// of 8, and needs two fields instead of one for each component.
 //
 // The functionals themselves are in src/amped/xc.
 #pragma once

@@ -116,12 +116,13 @@ Boundary rules, so that modularity does not cost speed:
 
 Memory rules:
 
-- One workspace object allocates all scratch at setup.
+- One workspace object allocates the scratch for the bands at setup. The density grid
+  keeps its own: it is always in double precision, the workspace in that of the bands.
 - Functions write into storage the caller provides and never return new arrays.
 - Slices are subviews; work blocks rotate by swapping handles.
 - Only scalars return to the host during the SCF loop.
 - Tests fail if a component of the SCF loop allocates or makes a deep copy. So far they
-  cover the device layer and the transfers to and from the grid.
+  cover the device layer, the Hamiltonian, the density and its potentials.
 
 ## 8. Readability rules
 

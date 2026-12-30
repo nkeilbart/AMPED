@@ -207,7 +207,7 @@ self-consistent loop, except the starting density.
 | Starting density, once | | 26 ms |
 
 This is small next to an iteration of the eigensolver. The potentials need scratch for two
-complex fields on the density grid, 12 MB here.
+complex fields on the density grid, 12 MB here, and for their plane-wave coefficients.
 
 ## Which grid sizes are fast
 

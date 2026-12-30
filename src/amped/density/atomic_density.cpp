@@ -22,6 +22,9 @@ RadialTable density_transform(const Pseudopotential& p, double largest_q) {
         const double charge = p.valence_charge;
         return {[charge](double q) { return q == 0 ? charge : 0.0; }, largest_q};
     }
+    if (p.atomic_density.size() != p.radius.size()) {
+        throw std::invalid_argument("atomic_starting_density: the density does not match its mesh");
+    }
     // The file stores g(r) = 4 pi r^2 rho(r), and sin(q r) / (q r) = j_0(q r).
     const std::size_t points = far_integration_points(p.radius);
     const std::span radius = std::span(p.radius).first(points);
