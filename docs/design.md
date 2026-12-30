@@ -156,7 +156,7 @@ so far; ultrasoft and PAW are planned.
 | Step | Content |
 |---|---|
 | 1 | Device layer, workspace, allocation test (done) |
-| 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), local potential and projectors (done), batched kernel (done), Chebyshev solver, mixing, symmetry |
+| 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), local potential and projectors (done), batched kernel (done), Chebyshev solver (done), mixing, symmetry |
 | 3 | Forces, stress, collinear spin, metals, relaxation of atoms and cell |
 | 4 | Mixed precision, gamma-point calculations, real-space projectors |
 | 5 | Ultrasoft, then PAW |
