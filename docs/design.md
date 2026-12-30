@@ -122,7 +122,7 @@ Memory rules:
 - Slices are subviews; work blocks rotate by swapping handles.
 - Only scalars return to the host during the SCF loop.
 - Tests fail if a component of the SCF loop allocates or makes a deep copy. So far they
-  cover the device layer, the Hamiltonian, the density and its potentials.
+  cover the device layer, the Hamiltonian, the density and its potentials, and the whole loop.
 
 ## 8. Readability rules
 
@@ -157,7 +157,7 @@ so far; ultrasoft and PAW are planned.
 | Step | Content |
 |---|---|
 | 1 | Device layer, workspace, allocation test (done) |
-| 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), local potential and projectors (done), batched kernel (done), Chebyshev solver (done), density and potentials (done), mixing, symmetry |
+| 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), local potential and projectors (done), batched kernel (done), Chebyshev solver (done), density and potentials (done), self-consistent loop (done), symmetry |
 | 3 | Forces, stress, collinear spin, metals, relaxation of atoms and cell |
 | 4 | Mixed precision, gamma-point calculations, real-space projectors |
 | 5 | Ultrasoft, then PAW |

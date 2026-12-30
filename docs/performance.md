@@ -209,6 +209,22 @@ self-consistent loop, except the starting density.
 This is small next to an iteration of the eigensolver. The potentials need scratch for two
 complex fields on the density grid, 12 MB here, and for their plane-wave coefficients.
 
+## A whole ground state
+
+`benchmarks/silicon_scf.cpp`: 64 silicon atoms, 25 Ry, 144 bands, from random bands to
+self-consistency. Quantum ESPRESSO 7.6 is the GPU build on the same card with the same grid
+and number of bands, one process.
+
+| | Iterations | Time | Total energy | GPU memory |
+|---|---|---|---|---|
+| AMPED, single, density to 1e-5 | 13 | 0.9 s | 9e-7 Ry below double | |
+| AMPED, double, density to 1e-7 | 21 | 13.7 s | | 0.88 GB |
+| Quantum ESPRESSO, double, to 1e-12 Ry | 19 | 7.8 s | | 1.4 GB |
+
+In double precision AMPED is the slower one, although it stops at a looser tolerance.
+Applying the Hamiltonian takes most of the time, 11 times per band and iteration.
+The memory is what `nvidia-smi` shows above the idle card, including the CUDA runtime.
+
 ## Which grid sizes are fast
 
 FFT time is not proportional to the number of grid points. A sweep over every
