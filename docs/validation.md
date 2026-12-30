@@ -49,3 +49,38 @@ the routines of Quantum ESPRESSO.
   within 2e-14 Ry, so this is the whole difference.
 - **Grid sizes:** Quantum ESPRESSO allows the factors 2, 3 and 5; AMPED also allows 7, and
   prefers sizes with a fast FFT.
+
+## Density mixing
+
+Iterations until the density changes by less than 1e-7 per electron, from the same start, with
+one solver pass each. The model cell holds two model atoms and is repeated along one axis; the
+slabs have as much vacuum as material. A dash means not converged in 60
+iterations, an empty field that it was not run.
+
+| Pulay's method, damping: | none | Kerker | Thomas-Fermi | local Thomas-Fermi |
+|---|---|---|---|---|
+| Model cell | 14 | 16 | 18 | 15 |
+| 3 cells, 25 bohr | 30 | 20 | 21 | 17 |
+| 6 cells, 51 bohr | – | 21 | 22 | 21 |
+| 10 cells, 85 bohr | | 52 | – | 54 |
+| Slab of 2 cells | 25 | 27 | 29 | 17 |
+| Slab of 4 cells | | 60 | – | 30 |
+| 64 silicon atoms, cube | | 13 | 15 | 13 |
+| 64 silicon atoms in a row, 82 bohr | | 24 | 26 | 25 |
+
+Broyden's method takes the same number of iterations to within one wherever it was run with
+damping, except two more for the 10 cells. Linear mixing needs damping to converge and takes 34 to 43
+iterations where it does. With damping, periodic Pulay
+mixing takes up to 10 more than Pulay's method. All runs
+that converge give the same energy to 1e-10 hartree or better. A slab of 6 cells does not converge
+with any choice: its gap is 0.0003 hartree, which needs fractional occupations.
+
+Quantum ESPRESSO 7.6 with `conv_thr = 1e-8` takes 12, 9 and 9 iterations for the cube with its modes
+`plain`, `TF` and `local-TF`, and 29, 16 and 16 for the row. The criteria differ, so the numbers
+cannot be compared directly. But it also solves for the bands more accurately in each iteration:
+with three solver passes AMPED takes 19 (Thomas-Fermi) and 18 (local) for the row instead of 26
+and 25. The extra passes cost more time than they save.
+
+The energy of the row is -502.5565467 Ry here and -502.5565496 Ry there, on the same FFT grid. The
+difference of 2.9e-6 Ry is that of the Ewald energy, as for the cube. On the grid that AMPED chooses for speed,
+288 instead of 270 points along the row, the energy is higher by 9e-5 Ry.

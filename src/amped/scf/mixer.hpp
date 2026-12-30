@@ -8,85 +8,95 @@
 // usually diverges, so each iteration starts from a mixture of earlier
 // densities.
 //
-// The method is that of P. Pulay, Chem. Phys. Lett. 73, 393 (1980). With the input
-// densities n_i of the last few iterations and their residuals
-// R_i = (output of n_i) - n_i, it finds the combination sum_i c_i R_i, with
-// sum_i c_i = 1, of smallest norm: the best guess for a zero residual that the
-// history allows, if the residual depends linearly on the density. The next input is
-// that combination of the inputs, moved a step along the combined residual:
-//     n = sum_i c_i (n_i + P R_i).
+// Two choices make a method, and any two of them can be combined:
+//   - how to use the densities of the last iterations (MixingMethod, mixing_coefficients.hpp),
+//   - how to damp the residual at long wavelengths (DampingMethod, damping.hpp).
+// With the input densities n_i of the last iterations and their residuals
+// R_i = (output of n_i) - n_i, the next input is
+//     n = sum_i c_i n_i + step * D(sum_i c_i R_i),   sum_i c_i = 1,
+// where the method chooses the weights c_i, and D is the damping.
 //
-// Charge that moves over a long distance changes the potential most, as 4 pi / G^2. In
-// a long cell it can slosh from end to end with a growing amplitude. The densities are
-// therefore mixed as plane-wave coefficients, where long wavelengths are treated with
-// more care in two ways:
-//   - The norm is the electrostatic energy of the residual, sum_G |R(G)|^2 / G^2.
-//   - The step is shorter for them: P = step * G^2 / (G^2 + q^2) (G. P. Kerker, Phys.
-//     Rev. B 23, 3082 (1981)).
-//
-// A density is real, so its coefficient at -G is the conjugate of the one at G. Only
-// one of each such pair is kept.
+// The size of a residual is measured by its electrostatic energy, sum_G |R(G)|^2 / G^2: charge
+// that moves over a long distance changes the potential most.
 #pragma once
 
-#include "amped/density/density_grid.hpp"
+#include "amped/scf/damping.hpp"
+#include "amped/scf/half_basis.hpp"
+#include "amped/scf/mixing_coefficients.hpp"
 
 #include <vector>
 
 namespace amped {
 
+enum class MixingMethod {
+    linear,  ///< from the newest iteration alone
+    pulay,   ///< the combination with the smallest residual
+    /// Pulay's method in every few iterations and linear mixing in between: A. S. Banerjee,
+    /// P. Suryanarayana and J. E. Pask, Chem. Phys. Lett. 647, 31 (2016)
+    periodic_pulay,
+    broyden,  ///< Johnson's modified form of Broyden's method
+};
+
 struct MixingOptions {
-    /// Iterations that are remembered.
+    MixingMethod method = MixingMethod::pulay;
+    DampingMethod damping = DampingMethod::local_thomas_fermi;
+
+    /// Iterations that are remembered. Linear mixing always uses one.
     int history = 8;
 
-    /// The fraction of the residual that is added at short wavelengths.
+    /// The fraction of the damped residual that is added.
     double step = 0.7;
 
-    /// q in 1/bohr: residuals with a smaller wave vector are damped.
-    double damping_wave_vector = 0.8;
+    /// For DampingMethod::kerker, in 1/bohr: residuals with a smaller wave vector are damped.
+    double kerker_wave_vector = 0.8;
+
+    /// For MixingMethod::periodic_pulay: Pulay's method is used in every iteration whose number
+    /// is a multiple of this, counted from the start or the last reset().
+    int pulay_period = 3;
 };
 
-/// The input densities of the last iterations and their residuals, as plane-wave
-/// coefficients.
-struct MixingHistory {
-    /// G = 0, and one of every pair G, -G, as numbers in the basis of the grid.
-    Vector<int> half;
-
-    /// Indexed (iteration, position in half).
-    Table<Complex<double>> inputs;
-    Table<Complex<double>> residuals;
-
-    MixingHistory(const PlaneWaveBasis& basis, int iterations);
-};
-
-class PulayMixer {
+class DensityMixer {
 public:
     /// The grid must outlive the mixer. Its scratch is used by mix().
-    explicit PulayMixer(const DensityGrid& grid, const MixingOptions& options = {});
+    explicit DensityMixer(const DensityGrid& grid, const MixingOptions& options = {});
+
+    // The damping refers to the half basis of this object.
+    DensityMixer(const DensityMixer&) = delete;
+    DensityMixer& operator=(const DensityMixer&) = delete;
 
     /// Given the `output` density computed from `input`, replaces `input` by
     /// the density for the next iteration.
     void mix(const Vector<double>& input, const Vector<double>& output);
 
     /// Forgets the history, for example after the atoms have moved.
-    void reset() { stored_ = 0; }
+    void reset();
 
 private:
-    /// Solves for the coefficients c_i of the stored iterations. Returns
-    /// false if the residuals are too nearly dependent to tell them apart.
-    bool solve_for_coefficients();
+    /// Keeps input and residual as the newest iteration.
+    void remember(const Vector<double>& input, const Vector<double>& output);
 
-    const DensityGrid& grid_;
+    /// The weights of the stored iterations, from the oldest to the newest.
+    [[nodiscard]] std::vector<double> weights() const;
+
+    /// Where iteration `age` is kept, counted from the oldest one.
+    [[nodiscard]] int slot(int age) const { return (oldest_ + age) % options_.history; }
+
     MixingOptions options_;
-    int stored_ = 0;  ///< iterations in the history
-    int newest_ = 0;  ///< where the latest one is kept
+    HalfBasis half_;
+    ResidualDamping damping_;
 
-    MixingHistory history_;
-
-    /// <R_i | R_j>, row after row.
+    /// Coefficients of the input densities and their residuals. Indexed (slot, G vector).
+    Table<Complex<double>> inputs_;
+    Table<Complex<double>> residuals_;
+    /// <R_i|R_j> by slot, row after row.
     std::vector<double> overlaps_;
-    /// Scratch for the linear system, and its solution.
-    std::vector<double> matrix_;
-    std::vector<double> coefficients_;
+    int stored_ = 0;
+    int oldest_ = 0;  ///< the slot of the oldest iteration
+    int mixed_ = 0;   ///< iterations since the last reset
+
+    /// The combination of the inputs, and that of the residuals.
+    Vector<Complex<double>> best_input_;
+    Vector<Complex<double>> best_residual_;
 };
 
 }  // namespace amped

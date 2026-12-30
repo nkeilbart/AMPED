@@ -59,7 +59,9 @@ target_link_libraries(amped_eigensolver INTERFACE amped_hamiltonian)
 add_library(
   amped_ground_state
   amped/energy/ewald.cpp
-  amped/scf/mixer.cpp)
+  amped/scf/damping.cpp
+  amped/scf/mixer.cpp
+  amped/scf/mixing_coefficients.cpp)
 target_link_libraries(amped_ground_state PUBLIC amped_density amped_eigensolver)
 
 # Unit tests sit next to the code they test, as <name>.test.cpp.
@@ -90,8 +92,10 @@ if(AMPED_BUILD_TESTS)
     amped/pseudopotential/spherical_harmonics.test.cpp
     amped/pseudopotential_reader/upf.test.cpp
     amped/pseudopotential_reader/xml_reader.test.cpp
+    amped/scf/damping.test.cpp
     amped/scf/ground_state.test.cpp
     amped/scf/mixer.test.cpp
+    amped/scf/mixing_coefficients.test.cpp
     amped/scf/occupations.test.cpp
     amped/xc/xc.test.cpp)
   if(AMPED_LINEAR_ALGEBRA_BACKEND STREQUAL "cuda")

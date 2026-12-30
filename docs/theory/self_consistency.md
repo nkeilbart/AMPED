@@ -51,27 +51,51 @@ Code: [`energy/ewald.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/ampe
 
 ## Mixing
 
-Using the output density directly as the next input usually diverges. Pulay's method keeps
-the last inputs $n_i$ and residuals $R_i = n_{\text{out},i} - n_i$, eight of each. It looks
-for the combination of residuals with the smallest norm,
+Using the output density directly as the next input usually diverges. Every method here takes a
+combination of the last inputs $n_i$ and residuals $R_i = n_{\text{out},i} - n_i$, and a step
+along the residual:
 
-$$\min_c \Big\|\sum_i c_i R_i\Big\|^2 \quad\text{with}\quad \sum_i c_i = 1, \qquad
-n_\text{next} = \sum_i c_i\,(n_i + P R_i) .$$
+$$n_\text{next} = \sum_i c_i\,n_i + 0.7\,D\Big[\sum_i c_i R_i\Big], \qquad \sum_i c_i = 1 .$$
+
+Two settings choose the weights $c_i$ and the damping $D$. Any two can be combined.
+
+| `MixingMethod` | Weights |
+|---|---|
+| `linear` | The newest iteration alone |
+| `pulay` (default) | The combination of residuals with the smallest norm |
+| `periodic_pulay` | Pulay's in every third iteration, linear in between (Banerjee, 2016) |
+| `broyden` | Johnson's modified Broyden method, also used by Quantum ESPRESSO |
+
+Broyden's weights solve the same equations as Pulay's with a small term added on the diagonal.
+In practice the two take the same number of iterations.
 
 Charge that moves over a long distance changes the potential most, as $4\pi/G^2$. In a long
-cell with a small gap it can slosh from end to end and never settle. Two things prevent it:
+cell with a small gap it can slosh from end to end and never settle. So the norm is the
+electrostatic energy of the residual, $\|R\|^2 = \sum_{\mathbf G\ne0} |R(\mathbf G)|^2/G^2$, and
+$D$ keeps only what is left of the residual once the electrons have screened it:
 
-$$\|R\|^2 = \sum_{\mathbf G\ne0} \frac{|R(\mathbf G)|^2}{G^2}, \qquad
-P(\mathbf G) = 0.7\,\frac{G^2}{G^2 + q^2}, \quad q = 0.8\ \text{bohr}^{-1}.$$
+| `DampingMethod` | $D(\mathbf G)$ |
+|---|---|
+| `none` | 1 |
+| `kerker` | $G^2/(G^2+k^2)$, $k = 0.8$ bohr⁻¹ unless set |
+| `thomas_fermi` | The same, with $k^2 = \frac4\pi(3\pi^2\bar n)^{1/3}$ from the mean density $\bar n$ |
+| `local_thomas_fermi` (default) | $k^2(\mathbf r)$ from the density at each point |
 
-The norm is the electrostatic energy of the residual, so long wavelengths count more. The
-step $P$ is shorter for them, as proposed by Kerker. In a test cell of 25 bohr with a gap of
-0.2 eV the loop does not converge in 60 iterations without the two, and takes 20 with them.
+The last one suits surfaces: electrons screen inside the slab and not in the vacuum. It solves
+
+$$\big(-\nabla^2 + k^2(\mathbf r)\big)\,v = 4\pi R, \qquad D[R] = -\frac{\nabla^2 v}{4\pi},$$
+
+by conjugate gradients, until the residual of this equation has fallen by a factor of $10^3$.
+Raczkowski, Canning and Wang, whose idea this is, also include the gradient term of von
+Weizsäcker. The
+[comparison](../validation.md) shows how many iterations each choice takes.
 
 The densities are kept as plane-wave coefficients. A density is real, so half of them are
 enough.
 
-Code: [`scf/mixer.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/scf/mixer.cpp).
+Code: [`scf/mixer.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/scf/mixer.cpp),
+[`scf/mixing_coefficients.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/scf/mixing_coefficients.cpp),
+[`scf/damping.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/scf/damping.cpp).
 
 ## Occupations
 
@@ -86,3 +110,8 @@ not converged at the end.
 - P. Pulay, Chem. Phys. Lett. 73, 393 (1980).
 - G. P. Kerker, Phys. Rev. B 23, 3082 (1981): the shorter step at long wavelengths.
 - G. Kresse and J. Furthmüller, Phys. Rev. B 54, 11169 (1996): Pulay's method for densities.
+- D. D. Johnson, Phys. Rev. B 38, 12807 (1988): the modified Broyden method.
+- D. Raczkowski, A. Canning and L. W. Wang, Phys. Rev. B 64, 121101 (2001): screening by the
+  local density.
+- A. S. Banerjee, P. Suryanarayana and J. E. Pask, Chem. Phys. Lett. 647, 31 (2016): Pulay's
+  method in some of the iterations.
