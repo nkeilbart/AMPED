@@ -39,6 +39,44 @@ std::vector<int> candidate_sizes(int minimum) {
     return candidates;
 }
 
+/// A bound on the Miller index m_i of any G within the cutoff: m_i = G . a_i / (2 pi),
+/// so |m_i| <= |G| |a_i| / (2 pi).
+int index_bound(const Cell& cell, double cutoff, int axis) {
+    const double largest_wave_vector = std::sqrt(2 * bounding_cutoff(cutoff));
+    const double lattice_length = norm(cell.lattice_vectors()[axis]);
+    return static_cast<int>(
+        std::floor(largest_wave_vector * lattice_length / (2 * std::numbers::pi)));
+}
+
+/// The largest Miller index along `axis` that a G within the cutoff really has. In a
+/// cell that is not orthogonal it can be below the bound: the bound is reached in the
+/// direction of a_i, where there may be no G. The search goes down from the bound,
+/// one plane of G vectors after another, until a plane holds one within the cutoff.
+int largest_index_within(const Cell& cell, double cutoff, int axis) {
+    const int second = (axis + 1) % 3;
+    const int third = (axis + 2) % 3;
+    const int second_bound = index_bound(cell, cutoff, second);
+    const int third_bound = index_bound(cell, cutoff, third);
+
+    const auto plane_reaches_cutoff = [&](int index) {
+        Vector3 miller{};
+        miller[axis] = index;
+        for (int m = -second_bound; m <= second_bound; ++m) {
+            for (int n = -third_bound; n <= third_bound; ++n) {
+                miller[second] = m;
+                miller[third] = n;
+                const Vector3 g = cell.wave_vector(miller);
+                if (within_cutoff(0.5 * dot(g, g), cutoff)) return true;
+            }
+        }
+        return false;
+    };
+
+    int index = index_bound(cell, cutoff, axis);
+    while (index > 0 && !plane_reaches_cutoff(index)) --index;
+    return index;
+}
+
 }  // namespace
 
 bool is_fft_friendly(int n) {
@@ -62,17 +100,10 @@ GridShape smallest_fft_grid(const GridShape& minimum) {
 GridShape minimum_grid_for(const Cell& cell, double cutoff) {
     if (!(cutoff > 0)) throw std::invalid_argument("fft grid: the cutoff must be positive");
 
-    const double largest_wave_vector = std::sqrt(2 * bounding_cutoff(cutoff));
-
     GridShape grid{};
     for (int axis = 0; axis < 3; ++axis) {
-        // The Miller index is m_i = G . a_i / (2 pi), so |m_i| <= |G| |a_i| / (2 pi).
-        const double lattice_length = norm(cell.lattice_vectors()[axis]);
-        const double bound = largest_wave_vector * lattice_length / (2 * std::numbers::pi);
-        const int largest_index = static_cast<int>(std::floor(bound));
-
-        // Indices -largest_index ... +largest_index need this many points.
-        grid[axis] = 2 * largest_index + 1;
+        // Indices -largest ... +largest need this many points.
+        grid[axis] = 2 * largest_index_within(cell, cutoff, axis) + 1;
     }
     return grid;
 }

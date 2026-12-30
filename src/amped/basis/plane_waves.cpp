@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace amped {
@@ -21,6 +23,20 @@ struct PlaneWave {
     double kinetic_energy;
     int grid_index;
 };
+
+void require_valid(const GridShape& grid, const KPoints& kpoints, double cutoff) {
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::invalid_argument(std::string("PlaneWaveBasis: ") + message);
+    };
+    require(cutoff > 0, "the cutoff must be positive");
+    require(kpoints.count() > 0, "no k-points were given");
+    require(kpoints.weights.size() == kpoints.fractional.size(), "each k-point needs one weight");
+    require(std::ranges::all_of(grid, [](int points) { return points > 0; }),
+            "the grid needs at least one point along each axis");
+    const double points = static_cast<double>(grid[0]) * grid[1] * grid[2];
+    require(points <= std::numeric_limits<int>::max(),
+            "the grid has more points than an int can count");
+}
 
 /// The largest |m_i| that any plane wave within the cutoff can have.
 ///
@@ -74,7 +90,8 @@ std::vector<PlaneWave> plane_waves_at(const Cell& cell, const GridShape& grid,
                 const std::array<int, 3> miller{m1, m2, m3};
                 if (!fits_on_grid(miller, grid)) {
                     throw std::invalid_argument(
-                        "PlaneWaveBasis: the FFT grid is too small for the cutoff");
+                        "PlaneWaveBasis: the FFT grid is too small for the cutoff, or a k-point "
+                        "lies outside [-1/2, 1/2]");
                 }
                 plane_waves.push_back({miller, kinetic_energy, grid_index_of(miller, grid)});
             }
@@ -119,13 +136,16 @@ std::vector<int> padded_miller_rows(const std::vector<std::vector<PlaneWave>>& l
 PlaneWaveBasis::PlaneWaveBasis(const Cell& cell, const GridShape& grid, const KPoints& kpoints,
                                double cutoff)
     : cell_(cell), grid_(grid), kpoints_(kpoints), cutoff_(cutoff) {
-    if (!(cutoff > 0)) throw std::invalid_argument("PlaneWaveBasis: the cutoff must be positive");
-    if (kpoints.count() < 1) throw std::invalid_argument("PlaneWaveBasis: no k-points were given");
+    require_valid(grid, kpoints, cutoff);
 
     std::vector<std::vector<PlaneWave>> lists;
     for (const Vector3& fractional_k : kpoints.fractional) {
         lists.push_back(plane_waves_at(cell, grid, fractional_k, cutoff));
         counts_.push_back(static_cast<int>(lists.back().size()));
+        if (lists.back().empty()) {
+            throw std::invalid_argument(
+                "PlaneWaveBasis: a k-point has no plane wave in the cutoff");
+        }
     }
     size_ = *std::ranges::max_element(counts_);
 

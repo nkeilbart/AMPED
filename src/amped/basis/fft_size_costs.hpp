@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Measured cost of FFTs for each grid size that fft_grid_for may choose.
+// Measured cost of FFTs for the grid sizes from 8 to 400 that fft_grid_for may choose.
 //
 // The time of a transform is not simply proportional to the number of grid
 // points: it depends on how the size factorizes, and sizes close to each other

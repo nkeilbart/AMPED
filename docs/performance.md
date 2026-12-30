@@ -128,7 +128,7 @@ gains similarly: 32 matrices of dimension 128 take 0.27 ms against 4.8 ms.
 
 ## Bands from coefficients to the grid and back
 
-`benchmarks/basis.cpp`, 16.8 million grid points in every case:
+`benchmarks/basis.cpp`, the cases with 16.8 million grid points:
 
 | Part | Single | Double |
 |---|---|---|
@@ -175,4 +175,6 @@ same grid wherever it runs. `GridChoice::smallest`, or building with
 5 and 7 instead; a grid can also be passed to the basis directly.
 
 In single precision the time per point is about the same, 0.05 ns, for almost all
-of these sizes.
+of these sizes. A grid larger than necessary then only costs time and memory, up to
+about a quarter more. The default is a choice for double precision; whether it is
+right for calculations that do most of their FFTs in single is an open question.

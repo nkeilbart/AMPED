@@ -34,7 +34,11 @@ public:
 
     /// Lists the plane waves with |k + G|^2 / 2 <= cutoff (in hartree) at every
     /// k-point. Throws std::invalid_argument if one of them does not fit on
-    /// the grid.
+    /// the grid, or if a k-point has none.
+    ///
+    /// The density holds products of two wave functions, with wave vectors twice as
+    /// long. For a density without errors from the grid, make the grid for four times
+    /// the cutoff (see fft_grid_for); this is not checked.
     PlaneWaveBasis(const Cell& cell, const GridShape& grid, const KPoints& kpoints, double cutoff);
 
     [[nodiscard]] const Cell& cell() const { return cell_; }

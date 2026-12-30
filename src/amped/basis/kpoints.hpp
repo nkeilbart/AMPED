@@ -13,9 +13,13 @@ namespace amped {
 /// A set of k-points and the weight each carries in Brillouin-zone averages.
 struct KPoints {
     /// Coordinates along the reciprocal lattice vectors: k = f1 b1 + f2 b2 + f3 b3.
+    /// They should lie in [-1/2, 1/2]: a k-point further out has its plane waves at
+    /// large G vectors, for which the FFT grid is not made.
     std::vector<Vector3> fractional;
 
-    /// One weight per k-point. The weights sum to one.
+    /// One weight per k-point. The weights sum to one. The two electrons per state
+    /// without spin are counted in the occupations, not here. (Quantum ESPRESSO
+    /// counts them in the weights, which then sum to two.)
     std::vector<double> weights;
 
     [[nodiscard]] int count() const { return static_cast<int>(fractional.size()); }

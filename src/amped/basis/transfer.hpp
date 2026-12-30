@@ -51,7 +51,8 @@ void check_transfer(const PlaneWaveBasis& basis, const CoefficientBlock<S>& coef
 }  // namespace detail
 
 /// Places the coefficients of `bands` on the reciprocal-space grid. Grid points
-/// that carry no plane wave are set to zero.
+/// that carry no plane wave are set to zero. Bands of the grid block beyond
+/// `bands.count` are not touched.
 template <RealScalar Real>
 void coefficients_to_grid(const PlaneWaveBasis& basis,
                           const Input<CoefficientBlock<Complex<Real>>>& coefficients,
@@ -62,7 +63,9 @@ void coefficients_to_grid(const PlaneWaveBasis& basis,
     const auto points = flattened(grid);
     const int first_band = bands.first;
 
-    fill("clear_grid", grid, Complex<Real>(0));
+    for_each(
+        "clear_grid", extents(basis.kpoints().count(), bands.count, points.extent(2)),
+        AMPED_KERNEL(int k, int band, int point) { points(k, band, point) = Complex<Real>(0); });
     for_each(
         "coefficients_to_grid", extents(basis.kpoints().count(), bands.count, basis.size()),
         AMPED_KERNEL(int k, int band, int g) {

@@ -168,6 +168,35 @@ TEST_CASE("a grid too small for the cutoff is rejected", "[basis][plane_waves]")
                       std::invalid_argument);
 }
 
+TEST_CASE("grids and k-points that make no sense are rejected", "[basis][plane_waves]") {
+    const Cell cell = fcc_cell(10.2);
+    const double cutoff = 12.0;
+    const GridShape grid = fft_grid_for(cell, 4 * cutoff);
+    const auto make = [&](const GridShape& shape, const KPoints& kpoints, double energy) {
+        return PlaneWaveBasis(cell, shape, kpoints, energy);
+    };
+    REQUIRE_THROWS_AS(make({0, 0, 0}, gamma_point(), 1e-3), std::invalid_argument);
+    REQUIRE_THROWS_AS(make({2000, 2000, 2000}, gamma_point(), cutoff), std::invalid_argument);
+
+    const KPoints without_weight{.fractional = {{0, 0, 0}}, .weights = {}};
+    REQUIRE_THROWS_AS(make(grid, without_weight, cutoff), std::invalid_argument);
+
+    // So low a cutoff that no k + G lies within it.
+    const KPoints zone_boundary{.fractional = {{0.5, 0.5, 0.5}}, .weights = {1}};
+    REQUIRE_THROWS_AS(make(grid, zone_boundary, 1e-3), std::invalid_argument);
+}
+
+TEST_CASE("a left-handed cell and k-points far out are handled", "[basis][plane_waves]") {
+    const Cell cell({{{0.9, 7.4, 0.5}, {6.1, 0.3, -0.2}, {-0.4, 1.1, 8.3}}});
+    const double cutoff = 6.0;
+    const KPoints kpoints{.fractional = {{0.2, -0.4, 0.5}, {1.3, 0, -2.1}}, .weights = {0.5, 0.5}};
+
+    // The second k-point needs a larger grid than the density.
+    const PlaneWaveBasis basis(cell, {48, 48, 48}, kpoints, cutoff);
+    REQUIRE(basis.counts()[0] == brute_force_count(cell, kpoints.fractional[0], cutoff));
+    REQUIRE(basis.counts()[1] == brute_force_count(cell, kpoints.fractional[1], cutoff));
+}
+
 namespace {
 
 /// The smallest grid with at least `minimum` points along each axis that Quantum
@@ -239,6 +268,20 @@ TEST_CASE("the basis of a hexagonal cell matches Quantum ESPRESSO",
                         .density_plane_waves = 12059,
                         .plane_waves_by_size = {1505, 1505, 1505, 1505, 1512, 1512, 1514, 1514,
                                                 1514, 1514, 1521, 1521}});
+}
+
+TEST_CASE("the basis of a very skewed cell matches Quantum ESPRESSO",
+          "[basis][plane_waves][validation]") {
+    // pw.x 7.6. The first lattice vector is so far from orthogonal to the others that
+    // the largest Miller index stays below the bound from its length, which would
+    // give 45 points along it.
+    const Cell cell({{{8, 0, 0}, {7, 3, 0}, {6, 2, 4}}});
+    const KPoints kpoints{.fractional = {{0, 0, 0}, {0.5, 0.25, -0.25}}, .weights = {0.5, 0.5}};
+    require_same_basis(cell, kpoints,
+                       {.wave_cutoff_rydberg = 62,
+                        .fft_dimensions = {40, 40, 40},
+                        .density_plane_waves = 6341,
+                        .plane_waves_by_size = {785, 799}});
 }
 
 }  // namespace amped::plane_waves_test

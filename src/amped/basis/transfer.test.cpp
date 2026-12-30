@@ -96,6 +96,24 @@ TEMPLATE_TEST_CASE("grid_to_coefficients applies the scale and clears padding", 
     }
 }
 
+TEMPLATE_TEST_CASE("grid bands outside the range are not touched", "[basis][transfer]", float,
+                   double) {
+    using Real = TestType;
+    Fixture<Real> f;
+    f.fill_coefficients();
+    fill("mark", f.grid, Complex<Real>(99, 99));
+
+    coefficients_to_grid(f.basis, f.coefficients, {0, 2}, f.grid);
+
+    const auto points = host_copy(flattened(f.grid));
+    for (int k = 0; k < 2; ++k) {
+        for (std::size_t point = 0; point < points.extent(2); ++point) {
+            REQUIRE(points(k, 1, point) != Complex<Real>(99, 99));
+            REQUIRE(points(k, 2, point) == Complex<Real>(99, 99));
+        }
+    }
+}
+
 TEMPLATE_TEST_CASE("a single coefficient becomes a plane wave in real space", "[basis][transfer]",
                    float, double) {
     using Real = TestType;
@@ -193,6 +211,11 @@ TEST_CASE("mismatched arrays and band ranges are rejected", "[basis][transfer]")
     REQUIRE_THROWS_AS(coefficients_to_grid(f.basis, f.coefficients, {3, 3}, f.grid),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(coefficients_to_grid(f.basis, f.coefficients, {0, 4}, f.grid),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS(coefficients_to_grid(f.basis, f.coefficients, {-1, 2}, f.grid),
+                      std::invalid_argument);
+    const GridBlock<Complex<double>> other_grid("other", 2, 3, f.shape[0], f.shape[1], 4);
+    REQUIRE_THROWS_AS(coefficients_to_grid(f.basis, f.coefficients, {0, 3}, other_grid),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(coefficients_to_grid(f.basis, short_block, {0, 3}, f.grid),
                       std::invalid_argument);

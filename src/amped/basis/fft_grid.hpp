@@ -19,7 +19,8 @@ namespace amped {
 using GridShape = std::array<int, 3>;
 
 /// True if n has no prime factor other than 2, 3, 5 and 7. Only such sizes are
-/// used: cuFFT and FFTW have fast algorithms for them.
+/// used: cuFFT and FFTW have special algorithms for them, though not all are equally
+/// fast.
 bool is_fft_friendly(int n);
 
 /// The smallest FFT-friendly size that is at least `minimum`.
@@ -46,7 +47,8 @@ GridShape smallest_fft_grid(const GridShape& minimum);
 double estimated_fft_time(const GridShape& grid);
 
 /// The FFT-friendly grid with at least `minimum` points along each axis that
-/// has the lowest estimated FFT time.
+/// has the lowest estimated FFT time. Only sizes a limited way above the minimum are
+/// considered, since every other array on the grid grows with it.
 GridShape cheapest_fft_grid(const GridShape& minimum);
 
 /// How the grid is chosen among those large enough for the cutoff.
@@ -64,7 +66,7 @@ enum class GridChoice {
 /// The choice made when none is given. It is set when the code is built, with
 /// the CMake option AMPED_DEFAULT_GRID_CHOICE (fastest or smallest).
 #ifndef AMPED_DEFAULT_GRID_CHOICE
-#define AMPED_DEFAULT_GRID_CHOICE fastest
+#error "AMPED_DEFAULT_GRID_CHOICE is not defined: link to the CMake target amped_basis"
 #endif
 inline constexpr GridChoice default_grid_choice = GridChoice::AMPED_DEFAULT_GRID_CHOICE;
 
