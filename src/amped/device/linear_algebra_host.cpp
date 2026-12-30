@@ -3,7 +3,8 @@
 // CPU backend of LinearAlgebra: BLAS for products, LAPACK for factorizations.
 //
 // The libraries are called through their Fortran interface, which every BLAS and
-// LAPACK implementation provides.
+// LAPACK implementation provides. ProductPrecision is ignored: CPUs have fast
+// native double precision. Batches are handled one matrix at a time.
 #include "amped/device/column_major.hpp"
 #include "amped/device/linear_algebra.hpp"
 #include "amped/device/linear_algebra_checks.hpp"
@@ -43,6 +44,14 @@ AMPED_DECLARE_POTRF(cpotrf_, amped::Complex<float>)
 AMPED_DECLARE_POTRF(zpotrf_, amped::Complex<double>)
 #undef AMPED_DECLARE_POTRF
 
+#define AMPED_DECLARE_TRTRI(name, S) \
+    void name(const char* uplo, const char* diag, const int* n, S* a, const int* lda, int* info);
+AMPED_DECLARE_TRTRI(strtri_, float)
+AMPED_DECLARE_TRTRI(dtrtri_, double)
+AMPED_DECLARE_TRTRI(ctrtri_, amped::Complex<float>)
+AMPED_DECLARE_TRTRI(ztrtri_, amped::Complex<double>)
+#undef AMPED_DECLARE_TRTRI
+
 void ssyevd_(const char* jobz, const char* uplo, const int* n, float* a, const int* lda, float* w,
              float* work, const int* lwork, int* iwork, const int* liwork, int* info);
 void dsyevd_(const char* jobz, const char* uplo, const int* n, double* a, const int* lda, double* w,
@@ -59,7 +68,11 @@ namespace amped {
 
 namespace {
 
+using detail::column_major;
+using detail::ColumnMajor;
+using detail::Keep;
 using detail::leading_dimension;
+using detail::ProductShape;
 
 void check_status(int info, const char* operation) {
     if (info != 0) {
@@ -68,23 +81,28 @@ void check_status(int info, const char* operation) {
     }
 }
 
-/// c = op(a) * b, where op is 'N' (none), 'T' (transpose) or 'C' (conjugate transpose).
+/// c = op(a) * b + kept * c, where op is 'N' (none), 'T' (transpose) or
+/// 'C' (conjugate transpose).
 template <Scalar S>
-void multiply(char op_a, int m, int n, int k, const S* a, int lda, const S* b, int ldb, S* c,
-              int ldc) {
+void multiply_one(char op_a, const ProductShape& shape, const S* a, int lda, const S* b, int ldb,
+                  S* c, int ldc, S kept) {
+    const auto& [m, n, k, count] = shape;
     const char none = 'N';
     const S one(1);
-    const S zero(0);
     if constexpr (std::same_as<S, float>) {
-        sgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &zero, c, &ldc);
+        sgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &kept, c, &ldc);
     } else if constexpr (std::same_as<S, double>) {
-        dgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &zero, c, &ldc);
+        dgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &kept, c, &ldc);
     } else if constexpr (std::same_as<S, Complex<float>>) {
-        cgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &zero, c, &ldc);
+        cgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &kept, c, &ldc);
     } else {
-        zgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &zero, c, &ldc);
+        zgemm_(&op_a, &none, &m, &n, &k, &one, a, &lda, b, &ldb, &kept, c, &ldc);
     }
 }
+
+/// The operation that gives left^H * right: for real scalars the transpose.
+template <Scalar S>
+constexpr char adjoint = is_complex<S> ? 'C' : 'T';
 
 /// b <- b * r^{-1} for an upper-triangular r.
 template <Scalar S>
@@ -121,11 +139,30 @@ int factorize_upper(int n, S* a, int lda) {
     return info;
 }
 
+/// Replaces an upper-triangular matrix by its inverse.
+template <Scalar S>
+int invert_upper(int n, S* a, int lda) {
+    const char upper = 'U';
+    const char non_unit = 'N';
+    int info = 0;
+    if constexpr (std::same_as<S, float>) {
+        strtri_(&upper, &non_unit, &n, a, &lda, &info);
+    } else if constexpr (std::same_as<S, double>) {
+        dtrtri_(&upper, &non_unit, &n, a, &lda, &info);
+    } else if constexpr (std::same_as<S, Complex<float>>) {
+        ctrtri_(&upper, &non_unit, &n, a, &lda, &info);
+    } else {
+        ztrtri_(&upper, &non_unit, &n, a, &lda, &info);
+    }
+    return info;
+}
+
 }  // namespace
 
 struct LinearAlgebra::Backend {
-    /// Largest matrix the scratch was sized for.
+    /// Largest matrix the scratch was sized for, and most matrices in a batch.
     std::size_t max_dimension;
+    std::size_t max_matrices;
 
     // LAPACK's divide-and-conquer eigensolver needs three scratch arrays. They are
     // sized for complex double, the largest case, and reused for the other types.
@@ -134,11 +171,23 @@ struct LinearAlgebra::Backend {
     std::vector<double> real_work;
     std::vector<int> integer_work;
 
-    explicit Backend(std::size_t n)
+    Backend(std::size_t n, std::size_t matrices)
         : max_dimension(n),
+          max_matrices(matrices),
           work(1 + 6 * n + 2 * n * n),
           real_work(1 + 5 * n + 2 * n * n),
           integer_work(3 + 5 * n) {}
+
+    /// c = op(a) * b, or c += op(a) * b, for every product of the shape.
+    template <Scalar S>
+    void multiply(char op_a, const ProductShape& shape, ColumnMajor<const S> a,
+                  ColumnMajor<const S> b, ColumnMajor<S> c, Keep keep) const {
+        const S kept(keep == Keep::result ? 1 : 0);
+        for (int i = 0; i < shape.count; ++i) {
+            multiply_one<S>(op_a, shape, a.matrix(i), a.leading_dimension, b.matrix(i),
+                            b.leading_dimension, c.matrix(i), c.leading_dimension, kept);
+        }
+    }
 
     template <Scalar S>
     int eigensolve(int n, S* a, int lda, RealOf<S>* w) {
@@ -167,51 +216,97 @@ struct LinearAlgebra::Backend {
     }
 };
 
-LinearAlgebra::LinearAlgebra(int max_dimension) {
-    detail::require(max_dimension > 0, "LinearAlgebra: max_dimension must be positive");
+LinearAlgebra::LinearAlgebra(const LinearAlgebraShape& shape) {
+    detail::require(shape.max_dimension > 0, "LinearAlgebra", "max_dimension must be positive");
     // The eigensolver takes the size of its scratch, 1 + 6 n + 2 n^2, as an int.
-    detail::require(max_dimension <= 32766,
-                    "LinearAlgebra: max_dimension is too large for LAPACK's eigensolver");
-    backend_ = std::make_unique<Backend>(static_cast<std::size_t>(max_dimension));
+    detail::require(shape.max_dimension <= 32766, "LinearAlgebra",
+                    "max_dimension is too large for LAPACK's eigensolver");
+    detail::require(shape.max_matrices > 0, "LinearAlgebra", "max_matrices must be positive");
+    backend_ = std::make_unique<Backend>(static_cast<std::size_t>(shape.max_dimension),
+                                         static_cast<std::size_t>(shape.max_matrices));
 }
 
 LinearAlgebra::~LinearAlgebra() = default;
 
+bool LinearAlgebra::emulation_reserved() const {
+    return false;
+}
+
 template <Scalar S>
 void LinearAlgebra::overlap(Input<BandBlock<const S>> left, Input<BandBlock<const S>> right,
-                            DenseMatrix<S> overlap) {
+                            DenseMatrix<S> overlap, ProductPrecision /*precision*/) {
     detail::require_overlap_fits(left, right, overlap);
-    const int coefficients = static_cast<int>(left.extent(1));
-    const int left_bands = static_cast<int>(left.extent(0));
-    const int right_bands = static_cast<int>(right.extent(0));
+    backend_->multiply<S>(adjoint<S>, detail::overlap_shape(left, right), column_major(left),
+                          column_major(right), column_major(overlap), Keep::nothing);
+}
 
-    // A band block is, in column-major terms, a (coefficients x bands) matrix
-    // with one band per column, so the overlap is left^H * right.
-    const char adjoint = is_complex<S> ? 'C' : 'T';
-    multiply<S>(adjoint, left_bands, right_bands, coefficients, left.data(),
-                leading_dimension(left), right.data(), leading_dimension(right), overlap.data(),
-                leading_dimension(overlap));
+template <Scalar S>
+void LinearAlgebra::overlap_each(Input<CoefficientBlock<const S>> left,
+                                 Input<CoefficientBlock<const S>> right,
+                                 DenseMatrixBatch<S> overlaps, ProductPrecision /*precision*/) {
+    detail::require_overlaps_fit(left, right, overlaps);
+    backend_->multiply<S>(adjoint<S>, detail::overlap_shape(left, right), column_major(left),
+                          column_major(right), column_major(overlaps), Keep::nothing);
 }
 
 template <Scalar S>
 void LinearAlgebra::rotate(Input<BandBlock<const S>> bands, Input<DenseMatrix<const S>> rotation,
-                           BandBlock<S> rotated) {
-    detail::require_rotation_fits(bands, rotation, rotated);
-    const int coefficients = static_cast<int>(bands.extent(1));
-    const int bands_in = static_cast<int>(bands.extent(0));
-    const int bands_out = static_cast<int>(rotated.extent(0));
+                           BandBlock<S> rotated, ProductPrecision /*precision*/) {
+    detail::require_rotation_fits("rotate", bands, rotation, rotated);
+    backend_->multiply<S>('N', detail::rotation_shape(bands, rotated), column_major(bands),
+                          column_major(rotation), column_major(rotated), Keep::nothing);
+}
 
-    multiply<S>('N', coefficients, bands_out, bands_in, bands.data(), leading_dimension(bands),
-                rotation.data(), leading_dimension(rotation), rotated.data(),
-                leading_dimension(rotated));
+template <Scalar S>
+void LinearAlgebra::rotate_each(Input<CoefficientBlock<const S>> bands,
+                                Input<DenseMatrixBatch<const S>> rotations,
+                                CoefficientBlock<S> rotated, ProductPrecision /*precision*/) {
+    detail::require_rotations_fit("rotate_each", bands, rotations, rotated);
+    backend_->multiply<S>('N', detail::rotation_shape(bands, rotated), column_major(bands),
+                          column_major(rotations), column_major(rotated), Keep::nothing);
+}
+
+template <Scalar S>
+void LinearAlgebra::rotate_add(Input<BandBlock<const S>> bands,
+                               Input<DenseMatrix<const S>> rotation, BandBlock<S> result,
+                               ProductPrecision /*precision*/) {
+    detail::require_rotation_fits("rotate_add", bands, rotation, result);
+    backend_->multiply<S>('N', detail::rotation_shape(bands, result), column_major(bands),
+                          column_major(rotation), column_major(result), Keep::result);
+}
+
+template <Scalar S>
+void LinearAlgebra::rotate_add_each(Input<CoefficientBlock<const S>> bands,
+                                    Input<DenseMatrixBatch<const S>> rotations,
+                                    CoefficientBlock<S> result, ProductPrecision /*precision*/) {
+    detail::require_rotations_fit("rotate_add_each", bands, rotations, result);
+    backend_->multiply<S>('N', detail::rotation_shape(bands, result), column_major(bands),
+                          column_major(rotations), column_major(result), Keep::result);
+}
+
+template <Scalar S>
+void LinearAlgebra::multiply_each(Input<DenseMatrixBatch<const S>> left,
+                                  Input<DenseMatrixBatch<const S>> right,
+                                  DenseMatrixBatch<S> product, int columns,
+                                  ProductPrecision /*precision*/) {
+    detail::require_products_fit(left, right, product, columns);
+    backend_->multiply<S>('N', detail::product_shape(left, columns), column_major(left),
+                          column_major(right), column_major(product), Keep::nothing);
 }
 
 template <Scalar S>
 void LinearAlgebra::cholesky(DenseMatrix<S> matrix) {
-    detail::require_factorization_fits(matrix, backend_->max_dimension);
+    detail::require_square("cholesky", matrix, backend_->max_dimension);
     const int n = static_cast<int>(matrix.extent(0));
     check_status(factorize_upper<S>(n, matrix.data(), leading_dimension(matrix)),
                  "Cholesky factorization");
+}
+
+template <Scalar S>
+void LinearAlgebra::cholesky_each(DenseMatrixBatch<S> matrices) {
+    detail::require_batch_fits("cholesky_each", matrices, backend_->max_matrices);
+    const int count = static_cast<int>(matrices.extent(2));
+    for (int k = 0; k < count; ++k) cholesky(matrix_at(matrices, k));
 }
 
 template <Scalar S>
@@ -224,29 +319,37 @@ void LinearAlgebra::solve_upper_triangular(Input<DenseMatrix<const S>> factor, B
 }
 
 template <Scalar S>
+void LinearAlgebra::invert_upper_triangular(DenseMatrix<S> factor) {
+    detail::require_square("invert_upper_triangular", factor, backend_->max_dimension);
+    const int n = static_cast<int>(factor.extent(0));
+    check_status(invert_upper<S>(n, factor.data(), leading_dimension(factor)),
+                 "triangular inverse");
+    for (int column = 0; column < n; ++column) {
+        for (int row = column + 1; row < n; ++row) factor(row, column) = S(0);
+    }
+}
+
+template <Scalar S>
 void LinearAlgebra::hermitian_eigensolve(DenseMatrix<S> matrix, Vector<RealOf<S>> eigenvalues) {
-    detail::require_eigensolve_fits(matrix, eigenvalues, backend_->max_dimension);
+    detail::require_square("hermitian_eigensolve", matrix, backend_->max_dimension);
+    detail::require_eigenvalues_fit("hermitian_eigensolve", matrix, eigenvalues);
     const int n = static_cast<int>(matrix.extent(0));
     check_status(
         backend_->eigensolve<S>(n, matrix.data(), leading_dimension(matrix), eigenvalues.data()),
         "Hermitian eigensolver");
 }
 
-// The interface is implemented for exactly these four scalar types.
-#define AMPED_INSTANTIATE_LINEAR_ALGEBRA(S)                                                     \
-    template void LinearAlgebra::overlap<S>(BandBlock<const S>, BandBlock<const S>,             \
-                                            DenseMatrix<S>);                                    \
-    template void LinearAlgebra::rotate<S>(BandBlock<const S>, DenseMatrix<const S>,            \
-                                           BandBlock<S>);                                       \
-    template void LinearAlgebra::cholesky<S>(DenseMatrix<S>);                                   \
-    template void LinearAlgebra::solve_upper_triangular<S>(DenseMatrix<const S>, BandBlock<S>); \
-    template void LinearAlgebra::hermitian_eigensolve<S>(DenseMatrix<S>, Vector<RealOf<S>>);
-
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(float)
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(double)
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(Complex<float>)
-AMPED_INSTANTIATE_LINEAR_ALGEBRA(Complex<double>)
-
-#undef AMPED_INSTANTIATE_LINEAR_ALGEBRA
+template <Scalar S>
+void LinearAlgebra::hermitian_eigensolve_each(DenseMatrixBatch<S> matrices,
+                                              VectorBatch<RealOf<S>> eigenvalues) {
+    detail::require_batch_fits("hermitian_eigensolve_each", matrices, backend_->max_matrices);
+    detail::require_eigenvalues_fit("hermitian_eigensolve_each", matrices, eigenvalues);
+    const int count = static_cast<int>(matrices.extent(2));
+    for (int k = 0; k < count; ++k) {
+        hermitian_eigensolve(matrix_at(matrices, k), vector_at(eigenvalues, k));
+    }
+}
 
 }  // namespace amped
+
+#include "amped/device/linear_algebra_instantiate.hpp"

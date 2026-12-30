@@ -5,6 +5,7 @@
 #include "amped/testing/helpers.hpp"
 
 #include <catch2/catch_template_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -300,6 +301,287 @@ TEMPLATE_LIST_TEST_CASE("a matrix that cannot be factorized or does not fit is r
         DenseMatrix<S> result("result", bands, bands);
         REQUIRE_THROWS_AS(linear_algebra.overlap(block, shorter, result), std::invalid_argument);
         REQUIRE_THROWS_AS(linear_algebra.rotate(block, result, block), std::invalid_argument);
+    }
+}
+
+namespace {
+
+/// The largest difference between the overlaps of `band_count` bands from native
+/// and from emulated products, relative to the largest overlap.
+template <Scalar S>
+double emulation_error(int band_count, std::size_t workspace_bytes) {
+    const int many_coefficients = 4096;
+    BandBlock<S> block("block", band_count, many_coefficients);
+    DenseMatrix<S> native("native", band_count, band_count);
+    DenseMatrix<S> emulated("emulated", band_count, band_count);
+    fill_with_samples(block, 6);
+
+    LinearAlgebra linear_algebra(LinearAlgebraShape{.max_dimension = band_count,
+                                                    .emulation_workspace_bytes = workspace_bytes});
+    linear_algebra.overlap(block, block, native, ProductPrecision::native);
+    linear_algebra.overlap(block, block, emulated, ProductPrecision::emulated);
+
+    auto native_host = host_copy(native);
+    auto emulated_host = host_copy(emulated);
+    double largest_difference = 0;
+    double largest_value = 0;
+    for (int i = 0; i < band_count; ++i) {
+        for (int j = 0; j < band_count; ++j) {
+            largest_difference =
+                std::max(largest_difference, magnitude(S(native_host(i, j) - emulated_host(i, j))));
+            largest_value = std::max(largest_value, magnitude(native_host(i, j)));
+        }
+    }
+    return largest_difference / largest_value;
+}
+
+}  // namespace
+
+// cuBLAS decides by itself whether a product is worth emulating and computes
+// small ones natively. This test covers the way there, not the emulation.
+TEMPLATE_TEST_CASE("a small product asked for as emulated agrees with native",
+                   "[device][linear_algebra]", double, Complex<double>) {
+    REQUIRE(emulation_error<TestType>(64, std::size_t(64) << 20) < 1e-12);
+}
+
+// Large enough to be emulated. Hidden, because it needs 5 GB of device memory:
+// run it with `amped_tests "[emulation]"`.
+TEMPLATE_TEST_CASE("an emulated product agrees with native", "[.][emulation]", double,
+                   Complex<double>) {
+    const double error = emulation_error<TestType>(1024, std::size_t(5) << 30);
+    REQUIRE(error < 1e-12);
+    // Exactly zero would mean that cuBLAS computed both products natively.
+    if (LinearAlgebra(LinearAlgebraShape{.emulation_workspace_bytes = 1}).emulation_reserved()) {
+        REQUIRE(error > 0);
+    }
+}
+
+TEMPLATE_LIST_TEST_CASE("inverting the Cholesky factor and multiplying equals the triangular solve",
+                        "[device][linear_algebra]", ScalarTypes) {
+    using S = TestType;
+    BandBlock<S> block("block", bands, coefficients);
+    BandBlock<S> solved("solved", bands, coefficients);
+    BandBlock<S> multiplied("multiplied", bands, coefficients);
+    DenseMatrix<S> factor("factor", bands, bands);
+    fill_with_samples(block, 7);
+    Kokkos::deep_copy(solved, block);
+
+    LinearAlgebra linear_algebra(bands);
+    linear_algebra.overlap(block, block, factor);
+    linear_algebra.cholesky(factor);
+    linear_algebra.solve_upper_triangular(factor, solved);
+
+    // The inverse must also be clean below the diagonal, where the Cholesky
+    // factorization left the old overlap.
+    linear_algebra.invert_upper_triangular(factor);
+    linear_algebra.rotate(block, factor, multiplied);
+
+    auto solved_host = host_copy(solved);
+    auto multiplied_host = host_copy(multiplied);
+    RealOf<S> largest_error = 0;
+    for (int j = 0; j < bands; ++j) {
+        for (int g = 0; g < coefficients; ++g) {
+            largest_error =
+                std::max(largest_error, magnitude(S(solved_host(j, g) - multiplied_host(j, g))));
+        }
+    }
+    REQUIRE(largest_error < tolerance<S>());
+}
+
+TEMPLATE_LIST_TEST_CASE("the batched routines agree with one matrix at a time",
+                        "[device][linear_algebra]", ScalarTypes) {
+    using S = TestType;
+    using Real = RealOf<S>;
+    const int n = 6;
+    const int matrices = 3;
+
+    // Hermitian, positive-definite matrices: the overlaps of three sets of bands.
+    DenseMatrixBatch<S> batch("batch", n, n, matrices);
+    DenseMatrixBatch<S> original("original", n, n, matrices);
+    VectorBatch<Real> batch_values("values", n, matrices);
+    BandBlock<S> block("block", n, coefficients);
+    DenseMatrix<S> matrix("matrix", n, n);
+    Vector<Real> values("values", n);
+    LinearAlgebra linear_algebra(LinearAlgebraShape{.max_dimension = n, .max_matrices = matrices});
+    for (int k = 0; k < matrices; ++k) {
+        fill_with_samples(block, 10 + k);
+        linear_algebra.overlap(block, block, matrix);
+        Kokkos::deep_copy(matrix_at(original, k), matrix);
+    }
+
+    SECTION("Cholesky factorization") {
+        Kokkos::deep_copy(batch, original);
+        linear_algebra.cholesky_each(batch);
+        auto batch_host = host_copy(batch);
+        for (int k = 0; k < matrices; ++k) {
+            Kokkos::deep_copy(matrix, matrix_at(original, k));
+            linear_algebra.cholesky(matrix);
+            auto single = host_copy(matrix);
+            Real largest_error = 0;
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i <= j; ++i) {
+                    largest_error =
+                        std::max(largest_error, magnitude(S(batch_host(i, j, k) - single(i, j))));
+                }
+            }
+            REQUIRE(largest_error < tolerance<S>());
+        }
+    }
+
+    SECTION("eigenvalues") {
+        Kokkos::deep_copy(batch, original);
+        linear_algebra.hermitian_eigensolve_each(batch, batch_values);
+        auto batch_host = host_copy(batch_values);
+        for (int k = 0; k < matrices; ++k) {
+            Kokkos::deep_copy(matrix, matrix_at(original, k));
+            linear_algebra.hermitian_eigensolve(matrix, values);
+            auto single = host_copy(values);
+            Real largest_error = 0;
+            for (int i = 0; i < n; ++i) {
+                largest_error = std::max(largest_error, std::abs(batch_host(i, k) - single(i)));
+            }
+            REQUIRE(largest_error < tolerance<S>());
+        }
+    }
+
+    SECTION("eigenvectors") {
+        // A V - V diag(w) for each matrix A.
+        Kokkos::deep_copy(batch, original);
+        linear_algebra.hermitian_eigensolve_each(batch, batch_values);
+        DenseMatrixBatch<S> product("product", n, n, matrices);
+        linear_algebra.multiply_each<S>(original, batch, product, n);
+        const auto product_host = host_copy(product);
+        const auto vectors = host_copy(batch);
+        const auto lambda = host_copy(batch_values);
+        Real largest_error = 0;
+        for (int k = 0; k < matrices; ++k) {
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i < n; ++i) {
+                    const S residual = product_host(i, j, k) - lambda(j, k) * vectors(i, j, k);
+                    largest_error = std::max(largest_error, magnitude(residual));
+                }
+            }
+            const BandBlock<S> as_bands = transposed(matrix_at(batch, k));
+            linear_algebra.overlap<S>(as_bands, as_bands, matrix);
+            REQUIRE(distance_from_identity(matrix) < tolerance<S>());
+        }
+        // The matrices have entries of the order of the number of coefficients.
+        REQUIRE(largest_error < coefficients * tolerance<S>());
+    }
+
+    SECTION("one matrix that is not positive definite is noticed") {
+        Kokkos::deep_copy(batch, original);
+        fill("minus_one", matrix_at(batch, 1), S(-1));
+        REQUIRE_THROWS_AS(linear_algebra.cholesky_each(batch), std::runtime_error);
+    }
+
+    SECTION("a batch larger than the reserved size is refused") {
+        LinearAlgebra small(LinearAlgebraShape{.max_dimension = n, .max_matrices = 1});
+        REQUIRE_THROWS_AS(small.cholesky_each(batch), std::invalid_argument);
+        REQUIRE_THROWS_AS(small.hermitian_eigensolve_each(batch, batch_values),
+                          std::invalid_argument);
+    }
+}
+
+TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at a time",
+                        "[device][linear_algebra]", ScalarTypes) {
+    using S = TestType;
+    using Real = RealOf<S>;
+    const int kpoints = 3;
+    const int bands_out = 3;
+    // One column more than the bands that are written: only the leading
+    // columns of a batch are used.
+    const int columns = bands_out + 1;
+
+    CoefficientBlock<S> blocks("blocks", kpoints, bands, coefficients);
+    CoefficientBlock<S> fewer("fewer", kpoints, bands_out, coefficients);
+    DenseMatrixBatch<S> rotations("rotations", bands, columns, kpoints);
+    for (int k = 0; k < kpoints; ++k) {
+        fill_with_samples(bands_at(blocks, k), 20 + k);
+        fill_with_samples(bands_at(fewer, k), 30 + k);
+        fill_with_samples(transposed(matrix_at(rotations, k)), 40 + k);
+    }
+    // Emulated products take their own way through the k-points, also when cuBLAS
+    // then computes them natively because they are small.
+    const auto precision = GENERATE(ProductPrecision::native, ProductPrecision::emulated);
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = bands, .emulation_workspace_bytes = std::size_t(1) << 20});
+
+    // The largest difference between the first `count` columns of the
+    // matrix of k-point `k` and a single matrix.
+    const auto difference = [](const auto& batch_host, const auto& single, int k, int count) {
+        Real largest = 0;
+        for (std::size_t i = 0; i < single.extent(0); ++i) {
+            for (int j = 0; j < count; ++j) {
+                largest = std::max(largest, magnitude(S(batch_host(i, j, k) - single(i, j))));
+            }
+        }
+        return largest;
+    };
+    // The same between the bands of k-point `k` of a block and a band block.
+    const auto band_difference = [](const auto& block_host, const auto& single, int k) {
+        Real largest = 0;
+        for (std::size_t band = 0; band < single.extent(0); ++band) {
+            for (std::size_t g = 0; g < single.extent(1); ++g) {
+                largest = std::max(largest, magnitude(S(block_host(k, band, g) - single(band, g))));
+            }
+        }
+        return largest;
+    };
+
+    SECTION("overlaps") {
+        DenseMatrixBatch<S> overlaps("overlaps", bands, columns, kpoints);
+        DenseMatrix<S> single("single", bands, bands_out);
+        linear_algebra.overlap_each<S>(blocks, fewer, overlaps, precision);
+        const auto host = host_copy(overlaps);
+        for (int k = 0; k < kpoints; ++k) {
+            linear_algebra.overlap<S>(bands_at(blocks, k), bands_at(fewer, k), single);
+            REQUIRE(difference(host, host_copy(single), k, bands_out) < tolerance<S>());
+        }
+    }
+
+    SECTION("rotations, also added to what is there") {
+        CoefficientBlock<S> rotated("rotated", kpoints, bands_out, coefficients);
+        CoefficientBlock<S> added("added", kpoints, bands_out, coefficients);
+        BandBlock<S> single("single", bands_out, coefficients);
+        Kokkos::deep_copy(added, fewer);
+        linear_algebra.rotate_each<S>(blocks, rotations, rotated, precision);
+        linear_algebra.rotate_add_each<S>(blocks, rotations, added, precision);
+        const auto rotated_host = host_copy(rotated);
+        const auto added_host = host_copy(added);
+        for (int k = 0; k < kpoints; ++k) {
+            const DenseMatrix<S> rotation = leading_columns(matrix_at(rotations, k), bands_out);
+            linear_algebra.rotate<S>(bands_at(blocks, k), rotation, single);
+            REQUIRE(band_difference(rotated_host, host_copy(single), k) < tolerance<S>());
+            Kokkos::deep_copy(single, bands_at(fewer, k));
+            linear_algebra.rotate_add<S>(bands_at(blocks, k), rotation, single);
+            REQUIRE(band_difference(added_host, host_copy(single), k) < tolerance<S>());
+        }
+    }
+
+    SECTION("products of small matrices") {
+        DenseMatrixBatch<S> left("left", bands - 1, bands, kpoints);
+        DenseMatrixBatch<S> product("product", bands - 1, columns, kpoints);
+        for (int k = 0; k < kpoints; ++k) {
+            fill_with_samples(transposed(matrix_at(left, k)), 50 + k);
+        }
+        linear_algebra.multiply_each<S>(left, rotations, product, bands_out, precision);
+        const auto left_host = host_copy(left);
+        const auto right_host = host_copy(rotations);
+        const auto host = host_copy(product);
+        Real largest = 0;
+        for (int k = 0; k < kpoints; ++k) {
+            for (int i = 0; i < bands - 1; ++i) {
+                for (int j = 0; j < bands_out; ++j) {
+                    S expected(0);
+                    for (int l = 0; l < bands; ++l) {
+                        expected += left_host(i, l, k) * right_host(l, j, k);
+                    }
+                    largest = std::max(largest, magnitude(S(host(i, j, k) - expected)));
+                }
+            }
+        }
+        REQUIRE(largest < tolerance<S>());
     }
 }
 

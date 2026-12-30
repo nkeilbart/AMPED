@@ -3,32 +3,25 @@
 // Times the device-layer operations that dominate a plane-wave calculation, in
 // single and double precision:
 //   - a batched FFT round trip (to reciprocal space and back)
-//   - the band overlap matrix
+//   - the band overlap matrix, native and with emulated double precision
 //
 // Every case has the same total number of grid points, so the numbers show how
 // the cost depends on batch shape and precision.
 #include "amped/device/fft.hpp"
 #include "amped/device/linear_algebra.hpp"
+#include "timing.hpp"
 
 #include <array>
 #include <cstdio>
 
 using namespace amped;
+using amped::benchmark::time_ms;
 
 namespace {
 
-constexpr int repetitions = 20;
-
-/// Average wall time of `operation` in milliseconds, after one warm-up call.
-template <typename Operation>
-double time_ms(Operation&& operation) {
-    operation();
-    Kokkos::fence();
-    Kokkos::Timer timer;
-    for (int r = 0; r < repetitions; ++r) operation();
-    Kokkos::fence();
-    return 1000.0 * timer.seconds() / repetitions;
-}
+/// Device memory reserved for emulated products: more than the largest case
+/// here was seen to need (benchmarks/emulation_memory_cuda.cpp).
+constexpr std::size_t emulation_workspace_bytes = std::size_t(5) << 30;
 
 template <RealScalar Real>
 void run(int n, int bands) {
@@ -55,11 +48,17 @@ void run(int n, int bands) {
     // Reuse the grid data as a (bands x coefficients) block for the overlap.
     BandBlock<S> block(grid.data(), bands, n * n * n);
     DenseMatrix<S> overlap("overlap", bands, bands);
-    LinearAlgebra linear_algebra(bands);
-    const double overlap_ms = time_ms([&] { linear_algebra.overlap(block, block, overlap); });
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = bands, .emulation_workspace_bytes = emulation_workspace_bytes});
+    const double native_ms =
+        time_ms([&] { linear_algebra.overlap(block, block, overlap, ProductPrecision::native); });
+    const double emulated_ms =
+        time_ms([&] { linear_algebra.overlap(block, block, overlap, ProductPrecision::emulated); });
 
-    std::printf("%4d^3 x %4d bands  %s  fft %7.3f ms  unscaled %7.3f ms  overlap %8.3f ms\n", n,
-                bands, precision, fft_ms, unscaled_ms, overlap_ms);
+    std::printf(
+        "%4d^3 x %4d bands  %s  fft %7.3f ms  unscaled %7.3f ms  overlap %8.3f ms  "
+        "emulated %8.3f ms\n",
+        n, bands, precision, fft_ms, unscaled_ms, native_ms, emulated_ms);
 }
 
 }  // namespace

@@ -9,6 +9,7 @@
 #include <Kokkos_Core.hpp>
 
 #include <concepts>
+#include <stdexcept>
 #include <type_traits>
 
 namespace amped {
@@ -61,6 +62,15 @@ using Vector = Kokkos::View<S*, MemorySpace>;
 template <typename S>
 using DenseMatrix = Kokkos::View<S**, Kokkos::LayoutLeft, MemorySpace>;
 
+/// One small dense matrix per k-point. Indexed (row, column, k-point), so that
+/// each matrix is contiguous and column-major like a DenseMatrix.
+template <typename S>
+using DenseMatrixBatch = Kokkos::View<S***, Kokkos::LayoutLeft, MemorySpace>;
+
+/// One vector per k-point, for example eigenvalues. Indexed (entry, k-point).
+template <typename S>
+using VectorBatch = Kokkos::View<S**, Kokkos::LayoutLeft, MemorySpace>;
+
 /// Bands at one k-point. Indexed (band, coefficient).
 template <typename S>
 using BandBlock = Kokkos::View<S**, Kokkos::LayoutRight, MemorySpace>;
@@ -72,6 +82,48 @@ using CoefficientBlock = Kokkos::View<S***, Kokkos::LayoutRight, MemorySpace>;
 /// Bands on the real- or reciprocal-space grid. Indexed (k-point, band, x, y, z).
 template <typename S>
 using GridBlock = Kokkos::View<S*****, Kokkos::LayoutRight, MemorySpace>;
+
+// --- Parts of arrays --------------------------------------------------------
+//
+// These name a part of an array. Nothing is allocated or copied.
+
+/// The bands of one k-point.
+template <typename S>
+BandBlock<S> bands_at(const CoefficientBlock<S>& block, int kpoint) {
+    return Kokkos::subview(block, kpoint, Kokkos::ALL, Kokkos::ALL);
+}
+
+/// The matrix of one k-point.
+template <typename S>
+DenseMatrix<S> matrix_at(const DenseMatrixBatch<S>& batch, int kpoint) {
+    return Kokkos::subview(batch, Kokkos::ALL, Kokkos::ALL, kpoint);
+}
+
+/// The vector of one k-point.
+template <typename S>
+Vector<S> vector_at(const VectorBatch<S>& batch, int kpoint) {
+    return Kokkos::subview(batch, Kokkos::ALL, kpoint);
+}
+
+/// The first `count` columns of a matrix.
+template <typename S>
+DenseMatrix<S> leading_columns(const DenseMatrix<S>& matrix, int count) {
+    return Kokkos::subview(matrix, Kokkos::ALL, Kokkos::make_pair(0, count));
+}
+
+/// A dense matrix read as a block of bands with rows and columns exchanged:
+/// entry (row, column) of the matrix is entry (column, row) of the block. The
+/// matrix must be contiguous, as whole matrices and their leading columns are;
+/// any other is refused.
+template <typename S>
+BandBlock<S> transposed(const DenseMatrix<S>& matrix) {
+    if (!matrix.span_is_contiguous()) {
+        throw std::invalid_argument("transposed: the matrix is not contiguous");
+    }
+    return BandBlock<S>(matrix.data(), matrix.extent(1), matrix.extent(0));
+}
+
+// --- Arguments --------------------------------------------------------------
 
 /// Marks a read-only argument whose scalar type is fixed by another argument of
 /// the same call, so that callers can pass arrays without naming the type.

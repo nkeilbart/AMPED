@@ -39,7 +39,9 @@ endif()
 
 # Dense linear algebra is called directly from the vendor library of each backend.
 if(Kokkos_ENABLE_CUDA)
-  find_package(CUDAToolkit REQUIRED)
+  # Emulated products came with CUDA 13.0 Update 2. An update has no version number
+  # of its own, so 13.0 is the closest that can be asked for.
+  find_package(CUDAToolkit 13.0 REQUIRED)
   set(AMPED_LINEAR_ALGEBRA_BACKEND cuda)
   set(AMPED_LINEAR_ALGEBRA_LIBRARIES CUDA::cublas CUDA::cusolver CUDA::cudart)
 elseif(Kokkos_ENABLE_HIP OR Kokkos_ENABLE_SYCL OR Kokkos_ENABLE_OPENMPTARGET)

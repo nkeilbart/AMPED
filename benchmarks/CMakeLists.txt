@@ -1,2 +1,18 @@
 add_executable(device_layer_benchmark device_layer.cpp)
 target_link_libraries(device_layer_benchmark PRIVATE amped_device)
+
+add_executable(orthonormalize_benchmark orthonormalize.cpp)
+target_link_libraries(orthonormalize_benchmark PRIVATE amped_device)
+
+add_executable(eigensolver_benchmark eigensolver.cpp)
+target_link_libraries(eigensolver_benchmark PRIVATE amped_device)
+
+add_executable(fft_batch_benchmark fft_batch.cpp)
+target_link_libraries(fft_batch_benchmark PRIVATE amped_device)
+
+# This one calls cuBLAS directly, to watch what it allocates.
+if(AMPED_LINEAR_ALGEBRA_BACKEND STREQUAL "cuda")
+  add_executable(emulation_memory_benchmark emulation_memory_cuda.cpp)
+  target_link_libraries(
+    emulation_memory_benchmark PRIVATE amped_device ${AMPED_LINEAR_ALGEBRA_LIBRARIES})
+endif()
