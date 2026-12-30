@@ -82,6 +82,7 @@ if(AMPED_BUILD_TESTS)
     amped/device/linear_algebra.test.cpp
     amped/device/parallel.test.cpp
     amped/device/workspace.test.cpp
+    amped/device/workspace_loan.test.cpp
     amped/device/no_allocation.test.cpp
     amped/basis/atoms.test.cpp
     amped/basis/cell.test.cpp

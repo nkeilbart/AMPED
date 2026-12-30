@@ -61,6 +61,9 @@ public:
         std::size_t slot_;
     };
 
+    /// A pool without arrays, to be filled by take_over().
+    ScratchPool() = default;
+
     /// Allocates `count` arrays with the given extents. Contents are not initialized.
     template <typename... Counts>
     ScratchPool(const std::string& label, int count, Counts... extents) {
@@ -86,6 +89,13 @@ public:
             }
         }
         throw std::runtime_error("ScratchPool: every array is already in use");
+    }
+
+    /// Lends out `arrays` from now on instead of the present ones, none of which may be in
+    /// use. An empty list leaves nothing to borrow.
+    void take_over(std::vector<ViewType> arrays) {
+        views_ = std::move(arrays);
+        in_use_.assign(views_.size(), false);
     }
 
     [[nodiscard]] int size() const { return static_cast<int>(views_.size()); }
@@ -114,6 +124,10 @@ struct WorkspaceShape {
 /// All scratch memory of a run, for one precision.
 template <RealScalar Real>
 struct Workspace {
+    /// Without memory of its own: it has scratch only during a WorkspaceLoan
+    /// (device/workspace_loan.hpp).
+    Workspace() = default;
+
     explicit Workspace(const WorkspaceShape& shape)
         : coefficient_blocks("amped::scratch::coefficients", shape.coefficient_blocks,
                              shape.kpoints, shape.bands, shape.coefficients),
