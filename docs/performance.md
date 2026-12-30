@@ -240,21 +240,33 @@ complex fields on the density grid, 12 MB here, and for their plane-wave coeffic
 self-consistency. Quantum ESPRESSO 7.6 is the GPU build on the same card with the same grid
 and number of bands, one process.
 
-| | Iterations | Time | Total energy | GPU memory |
-|---|---|---|---|---|
-| AMPED, single, density to 1e-5 | 9 | 0.7 s | 9e-6 Ry above double | |
-| AMPED, double, density to 1e-7 | 13 | 6.7 s | | 1.0 GB |
-| Quantum ESPRESSO, double, to 1e-8 Ry | 12 | 5.0 s | | |
-| Quantum ESPRESSO, double, to 1e-12 Ry | 19 | 7.8 s | | 1.4 GB |
+| | Iterations | Time | GPU memory |
+|---|---|---|---|
+| AMPED, mixed precision (the default), density to 1e-7 | 13 | 1.5 s | 1.10 GB |
+| AMPED, all in double precision, density to 1e-7 | 13 | 6.8 s | 1.02 GB |
+| AMPED, all in single precision, density to 1e-5 | 9 | 0.8 s | 0.84 GB |
+| Quantum ESPRESSO, double, to 1e-8 Ry | 12 | 5.9 s | 1.45 GB |
 
-The total energy of the single-precision run moves by about 1e-5 Ry from step to step, so it
-is good to about that much here. The memory is what `nvidia-smi` shows above the idle card,
-including the CUDA runtime and, in double, 151 MB for emulated products.
+Mixed precision gives the total energy of double precision to 1e-8 Ry. Nine of its iterations
+are wholly in single precision, at 57 ms each. The other four have only the filter in single
+and take 0.12 s each, against 0.5 s in double. About 0.3 s of the 1.5 s are spent once, when the
+CUDA libraries are first used in double precision: a second run in the same process takes 1.2 s.
 
-In double precision Quantum ESPRESSO is faster. The reason is its solver, not the cost of
+The memory is what `nvidia-smi` shows above the idle card, including the CUDA runtime and
+151 MB for emulated products. Mixed precision needs 76 MB more than double, nearly all of it for
+the projectors in single precision. Its scratch is that of double precision, used for both.
+
+All in double precision, Quantum ESPRESSO is faster. The reason is its solver, not the cost of
 applying the Hamiltonian: it applies it to a band about 6,300 times (estimated from its timing
 report), the Chebyshev filter here about 25,000 times. The degree of the filter makes little
-difference: with 8 to 12 the time of the whole run changes by 7 % at most.
+difference here: with 8 to 12 the time of the whole run changes by 7 % at most.
+
+The [rule](theory/self_consistency.md#precision) for the change of precision was compared with fixed
+thresholds on the density change, for silicon cells of 8 to 64 atoms. For the 64 atoms here the time
+hardly depends on it. A threshold of 1e-6 was never reached in two of four systems, because
+rounding stops the density before that. The rule has a cost too: in a row of 64 atoms the
+density stalls at 2e-7, and the last five iterations are done in double precision. That run takes
+4.3 s, against 11.6 s in double, but would also have finished with the filter in single, in 2.5 s.
 
 ## Symmetry
 
@@ -269,6 +281,9 @@ self-consistent loop:
 
 The numbers of k-points are in brackets. AMPED stops at a density change of 1e-7 per electron and
 Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy.
+
+In mixed precision the 512 k-points take 1.2 s instead of 3.7 s. Runs shorter than about half a
+second gain nothing, because the CUDA libraries take 0.4 s to start.
 
 Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves (64 silicon atoms at
 25 Ry), once per iteration. It

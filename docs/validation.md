@@ -100,3 +100,30 @@ Silicon, PBE, 25 Ry, with the k-points reduced by symmetry in both codes
 In each case AMPED gives the same energy to 1e-8 Ry with all k-points and no symmetry. Quantum
 ESPRESSO finds the same numbers of k-points. For the cube it uses 24 of the 48 operations,
 because the cell is a multiple of a smaller one.
+
+## Mixed precision
+
+Silicon, PBE, one k-point unless stated, the density to 1e-7 per electron. Total energies in rydberg:
+
+| | Mixed | All double | Quantum ESPRESSO 7.6 |
+|---|---|---|---|
+| 64 atoms, 25 Ry | -503.8961513613 | -503.8961513614 | -503.89615422 |
+| 64 atoms displaced by up to 0.3 bohr, 25 Ry | -502.6956561803 | -502.6956561805 | -502.69565835 |
+| 8 atoms displaced by up to 0.2 bohr, 40 Ry, filter of degree 20 | -62.2458441576 | -62.2458441576 | -62.24584416 |
+| The same, 25 Ry, 14 k-points | -62.9543584703 | -62.9543584703 | |
+
+The difference of 2 to 3e-6 Ry to Quantum ESPRESSO for 64 atoms is that of the Ewald energy
+([known differences](#known-differences)). The parts of the energy are more sensitive than their
+sum. For the first system the Hartree energy differs by 1.7e-6 Ry between mixed and double
+precision, both at a density change of 1e-7. Quantum ESPRESSO with `conv_thr = 1e-12` is 1.0e-6 Ry above
+the value in double precision.
+
+The residual of the occupied bands levels off at 0.2 to 1.5 times $\epsilon E_\text{cut}$ in
+single precision, in seven silicon cells of 8 to 64 atoms with cutoffs of 25 to 80 Ry. With only
+the filter in single precision, the density settles to between 3e-8 and 2e-7 per electron. In
+the 40 Ry cell above that is not enough for the default tolerance, and the last iterations are
+done in double.
+
+Small cells with few empty bands take many iterations, in either precision: the 14 k-points take 29
+in double and 37 in mixed precision. The filter of degree 10 improves the bands too slowly there;
+with degree 20 it takes 13 and 17.
