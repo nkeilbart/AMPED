@@ -11,6 +11,7 @@ the same cell, cutoff and pseudopotential file.
 | Contents of pseudopotential files | 13 norm-conserving files, ten from ONCVPSP and three from `ld1.x`; four have a core density | All 112,469 numbers identical |
 | Local potential of each species in reciprocal space | Silicon from ONCVPSP and iron from `ld1.x`, up to 15 hartree | Within 5e-10 Ry; values up to 0.5 Ry |
 | Matrix of the nonlocal potential between all pairs of 775 plane waves | Three atoms of the same two species, a skewed cell, a general k-point | Within 4e-10 Ry; elements up to 0.5 Ry |
+| Matrix of the whole Hamiltonian, with the local potential of the ions, between the same plane waves | The same | Within 6e-10 Ry in double and 3e-6 Ry in single precision; elements up to 30 Ry |
 
 The first two are unit tests, in `src/amped/basis/plane_waves.test.cpp`. They compare
 with numbers that `pw.x` printed. To run only the tests of this kind:

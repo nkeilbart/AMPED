@@ -36,6 +36,10 @@ add_library(
   amped/pseudopotential/radial.cpp)
 target_link_libraries(amped_pseudopotential PUBLIC amped_basis amped_pseudopotential_reader)
 
+# The Hamiltonian is made of templates, so there is nothing to compile here.
+add_library(amped_hamiltonian INTERFACE)
+target_link_libraries(amped_hamiltonian INTERFACE amped_pseudopotential)
+
 # Unit tests sit next to the code they test, as <name>.test.cpp.
 if(AMPED_BUILD_TESTS)
   add_executable(
@@ -53,13 +57,14 @@ if(AMPED_BUILD_TESTS)
     amped/basis/kpoints.test.cpp
     amped/basis/plane_waves.test.cpp
     amped/basis/transfer.test.cpp
+    amped/hamiltonian/hamiltonian.test.cpp
     amped/pseudopotential/local_potential.test.cpp
     amped/pseudopotential/projectors.test.cpp
     amped/pseudopotential/radial.test.cpp
     amped/pseudopotential/spherical_harmonics.test.cpp
     amped/pseudopotential_reader/upf.test.cpp
     amped/pseudopotential_reader/xml_reader.test.cpp)
-  target_link_libraries(amped_tests PRIVATE amped_pseudopotential amped_basis amped_device amped_pseudopotential_reader
+  target_link_libraries(amped_tests PRIVATE amped_hamiltonian amped_pseudopotential amped_basis amped_device amped_pseudopotential_reader
                                             Catch2::Catch2)
   if(AMPED_UNITY_TESTS)
     set_target_properties(amped_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE
