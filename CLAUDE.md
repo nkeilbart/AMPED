@@ -29,6 +29,14 @@ changes.
   leave it out, for the whole tree, after a change to `.clang-tidy` or to the
   compiler flags.
 
+## Documentation
+
+- The files in `docs/` are a site, built with Sphinx and published from `main`.
+- Each pull request brings its documentation up to date: the equations it adds with
+  the papers they come from in `docs/theory/`, and every comparison with another code
+  in `docs/validation.md`.
+- `sphinx-build -W --keep-going docs build-docs` must pass. CI runs it.
+
 ## GPU use
 
 - Run timing programs only on an idle GPU: the numbers are not reliable

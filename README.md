@@ -20,6 +20,7 @@ the build order are in [docs/design.md](docs/design.md), timings in
 
 ## Building
 
+<!-- building: start -->
 Requirements: CMake 3.27 or newer, Ninja, a C++20 compiler, and either
 
 - **GPU:** the CUDA toolkit 13.0 Update 2 or newer with cuFFT, cuBLAS and cuSOLVER
@@ -47,6 +48,7 @@ always take the smallest grid that fits, as most plane-wave codes do, add
 
 Paths that are specific to one machine (where CUDA or BLAS live) belong in
 `CMakeUserPresets.json`, which is not tracked.
+<!-- building: end -->
 
 ## Tests and code style
 
@@ -63,6 +65,16 @@ scripts/lint.sh --fix            # reformat in place, then report
 scripts/lint.sh --fix --changed  # static checks only on what the uncommitted work affects
 ```
 
+## Documentation
+
+The files in `docs/` are published at <https://nkeilbart.github.io/AMPED/>. To build the
+site locally:
+
+```sh
+pip install -r docs/requirements.txt
+sphinx-build -W --keep-going docs build-docs
+```
+
 ## Layout
 
 | Path | Content |
@@ -73,7 +85,7 @@ scripts/lint.sh --fix --changed  # static checks only on what the uncommitted wo
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |
 | `cmake/`, `scripts/` | Build support |
-| `docs/` | Design and measurements |
+| `docs/` | The documentation site: theory, validation, measurements, design |
 
 Unit tests sit next to the code they test, as `<name>.test.cpp`.
 
