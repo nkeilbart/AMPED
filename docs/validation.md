@@ -13,6 +13,9 @@ the same cell, cutoff and pseudopotential file.
 | Matrix of the nonlocal potential between all pairs of 775 plane waves | Three atoms of the same two species, a skewed cell, a general k-point | Within 4e-10 Ry; elements up to 0.5 Ry |
 | Matrix of the whole Hamiltonian, with the local potential of the ions, between the same plane waves | The same | Within 6e-10 Ry in double and 3e-6 Ry in single precision; elements up to 30 Ry |
 | Lowest 16 eigenvalues of that Hamiltonian, from the Chebyshev solver with 24 bands | The same; the matrix of Quantum ESPRESSO was diagonalized as a whole | Within 3e-9 Ry in double and 3e-6 Ry in single precision |
+| Hartree and PBE potential on every grid point, and their energies, for the density of a finished `pw.x` run | Two silicon atoms, a skewed cell, 8 k-points | Potentials within 6e-15 Ry; energies within 1e-13 Ry |
+| Sum of atomic densities in reciprocal space | The same | Within 7e-11; values up to 0.03 |
+| One turn of the self-consistent loop: the potential of that density, its bands, and their density | The same | Occupied eigenvalues within 7e-10 Ry; density within 1.5e-9 of at most 0.093 electrons per bohr³ |
 
 The first two are unit tests, in `src/amped/basis/plane_waves.test.cpp`. They compare
 with numbers that `pw.x` printed. To run only the tests of this kind:
@@ -30,5 +33,12 @@ the routines of Quantum ESPRESSO.
   Quantum ESPRESSO compares without a tolerance, so rounding can split it.
 - **Weights of the k-points:** they sum to one in AMPED and to two in Quantum ESPRESSO,
   which counts the two spins there.
+- **Gradient corrections in thin density:** Quantum ESPRESSO switches the gradient
+  correction off where the density is below 1e-6 electrons per bohr³ (or its squared
+  gradient below 1e-10). AMPED keeps it down to a density of 1e-10. The step disturbs the
+  potential, also where the density is high. In bulk silicon no point is that thin. For one
+  silicon atom in a cube of 16 bohr the exchange-correlation energy differs by 1.4e-5 Ry
+  and the potential by up to 0.05 Ry. With the same step in AMPED the potentials agree
+  within 2e-14 Ry, so this is the whole difference.
 - **Grid sizes:** Quantum ESPRESSO allows the factors 2, 3 and 5; AMPED also allows 7, and
   prefers sizes with a fast FFT.

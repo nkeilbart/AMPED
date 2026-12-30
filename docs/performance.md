@@ -193,6 +193,22 @@ degree 10.
 Starting from noise, the residual per band falls from 3.3 to 1e-3 hartree in 7 iterations,
 in both precisions. It then falls slowly, because of the highest bands of the block.
 
+## The density and its potentials
+
+`benchmarks/density.cpp`: the same system. Each is computed once per step of the
+self-consistent loop, except the starting density.
+
+| | Single | Double |
+|---|---|---|
+| Density of 128 bands, 16 on the grid at once | 1.4 ms | 10 ms |
+| Hartree potential | | 0.3 ms |
+| LDA | | 0.2 ms |
+| PBE | | 1.2 to 1.4 ms |
+| Starting density, once | | 26 ms |
+
+This is small next to an iteration of the eigensolver. The potentials need scratch for two
+complex fields on the density grid, 12 MB here.
+
 ## Which grid sizes are fast
 
 FFT time is not proportional to the number of grid points. A sweep over every
