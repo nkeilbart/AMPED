@@ -12,9 +12,10 @@ on Kokkos and designed for GPUs. It has two goals of equal weight:
 
 ## Status
 
-Step 1 of the build order: the device layer (arrays, parallel loops, batched
-FFTs, dense linear algebra, scratch memory) with its tests. No physics yet. The
-design and the build order are in [docs/design.md](docs/design.md), timings in
+Under construction. There so far: the device layer (arrays, parallel loops, batched
+FFTs, dense linear algebra, scratch memory), the plane-wave basis, and a reader for
+norm-conserving pseudopotential files. It cannot run a calculation yet. The design and
+the build order are in [docs/design.md](docs/design.md), timings in
 [docs/performance.md](docs/performance.md).
 
 ## Building
