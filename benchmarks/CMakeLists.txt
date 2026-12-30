@@ -16,6 +16,9 @@ target_link_libraries(basis_benchmark PRIVATE amped_basis)
 add_executable(fft_sizes_benchmark fft_sizes.cpp)
 target_link_libraries(fft_sizes_benchmark PRIVATE amped_basis)
 
+add_executable(hamiltonian_benchmark hamiltonian.cpp)
+target_link_libraries(hamiltonian_benchmark PRIVATE amped_hamiltonian)
+
 # This one calls cuBLAS directly, to watch what it allocates.
 if(AMPED_LINEAR_ALGEBRA_BACKEND STREQUAL "cuda")
   add_executable(emulation_memory_benchmark emulation_memory_cuda.cpp)

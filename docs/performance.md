@@ -159,6 +159,23 @@ same cuFFT. The gain is in single precision, about ten times per band. With all
 7.2 ms in single (0.056 ms per band), slower per band than calls of 16: this is
 the step at 64 MB per call described above.
 
+## Applying the Hamiltonian
+
+`benchmarks/hamiltonian.cpp`: 64 silicon atoms, 25 Ry, 72^3 grid, 17,845 plane waves,
+512 projectors, 128 bands, one k-point.
+
+| | Whole | Kinetic and local | Nonlocal | Per band |
+|---|---|---|---|---|
+| AMPED, single, 16 bands on the grid | 3.5 ms | 2.4 ms | 1.1 ms | 0.027 ms |
+| AMPED, single, 128 bands on the grid | 5.1 ms | 4.0 ms | 1.1 ms | 0.040 ms |
+| AMPED, double, 16 bands on the grid | 42 ms | 21 ms | 21 ms | 0.33 ms |
+| Quantum ESPRESSO `h_psi`, double | | | | about 0.37 ms |
+
+The number for Quantum ESPRESSO is from an earlier run, 2.42 s for 84 calls, and an
+estimate of the bands per call. In double precision the two codes are level. Single
+precision is about twelve times faster than double. Emulated products make no difference
+at this size.
+
 ## Which grid sizes are fast
 
 FFT time is not proportional to the number of grid points. A sweep over every
