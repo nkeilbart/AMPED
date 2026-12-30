@@ -7,8 +7,8 @@
 // longer the distance from the ground state, limits the bands.
 //
 // That can be seen from the residual of the occupied bands. Rounding leaves an error in H psi
-// of about epsilon times the largest eigenvalue of H, with epsilon = 1.2e-7 in single
-// precision, and the residual cannot fall below that.
+// of the order of epsilon times the largest eigenvalue of H, with epsilon = 1.2e-7 in single
+// precision, and there the residual levels off.
 #pragma once
 
 #include <vector>
@@ -49,8 +49,11 @@ private:
         double band_residual;
     };
 
-    [[nodiscard]] bool bands_need_double(double rounding) const;
-    [[nodiscard]] bool filter_needs_double(double rounding) const;
+    /// Whether the residual has fallen by less than a fifth in the last three iterations. It
+    /// can rise for one or two in the beginning.
+    [[nodiscard]] bool residual_levels_off() const;
+    [[nodiscard]] bool bands_need_double(double largest_eigenvalue) const;
+    [[nodiscard]] bool filter_needs_double() const;
 
     SolverPrecision current_;
     SolverPrecision last_;

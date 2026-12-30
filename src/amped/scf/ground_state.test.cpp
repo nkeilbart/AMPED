@@ -343,6 +343,21 @@ TEST_CASE("mixed precision reaches what only double precision can", "[scf][preci
     REQUIRE(result.iterations_in(SolverPrecision::double_precision) > 0);
 }
 
+TEST_CASE("a filter that would be too strong is weakened", "[scf][precision]") {
+    // With degree 60 as it is, the filtered bands cannot be orthonormalized in any precision.
+    const Model model;
+    const double reference = ground_state<double>(model).last.energies.total();
+    ScfOptions options;
+    options.solver.degree = 60;
+    for (const SolverPrecision first :
+         {SolverPrecision::single_precision, SolverPrecision::double_precision}) {
+        options.first_precision = first;
+        const Result result = ground_state<double>(model, options);
+        REQUIRE(result.last.converged);
+        REQUIRE(result.last.energies.total() == Approx(reference).epsilon(1e-10));
+    }
+}
+
 TEST_CASE("a loose tolerance is still confirmed in double precision", "[scf][precision]") {
     const Model model;
     ScfOptions options;

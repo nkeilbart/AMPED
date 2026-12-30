@@ -124,6 +124,12 @@ the filter in single precision, the density settles to between 3e-8 and 2e-7 per
 the 40 Ry cell above that is not enough for the default tolerance, and the last iterations are
 done in double.
 
+At low cutoffs the rounding is worse for its size: at 12 to 14 Ry the residual with the filter
+in single levels off at one to two times $2\epsilon\lambda_\text{top}$, the limit at which bands
+leave single precision, against 0.3 to 0.8 times at 25 Ry and above. So the loop looks for the
+levelling off itself. 64 atoms at 12 Ry then take 17 iterations, against 11 in double, and give the same
+energy to 1e-10 Ry.
+
 Small cells with few empty bands take many iterations, in either precision: the 14 k-points take 29
 in double and 37 in mixed precision. The filter of degree 10 improves the bands too slowly there;
-with degree 20 it takes 13 and 17.
+with degree 20 it takes 13 and about 20.

@@ -270,7 +270,7 @@ private:
             convert(single_eigenvalues, eigenvalues);
         }
         // The next iteration makes these bands orthonormal eigenvectors to double precision.
-        // If there is none, that is done here.
+        // If there is none, that is done here, in the potential it would have used.
         if (latest.number == options_.max_iterations) solver_.prepare(psi, eigenvalues);
     }
 

@@ -265,8 +265,8 @@ The [rule](theory/self_consistency.md#precision) for the change of precision was
 thresholds on the density change, for silicon cells of 8 to 64 atoms. For the 64 atoms here the time
 hardly depends on it. A threshold of 1e-6 was never reached in two of four systems, because
 rounding stops the density before that. The rule has a cost too: in a row of 64 atoms the
-density stalls at 2e-7, and the last five iterations are done in double precision. That run takes
-4.3 s, against 11.6 s in double, but would also have finished with the filter in single, in 2.5 s.
+density stalls at 2e-7, and the last five to seven iterations are done in double precision. That
+run takes 4 to 5 s, against 11.6 s in double, but would also have finished with the filter in single, in 2.5 s.
 
 ## Symmetry
 

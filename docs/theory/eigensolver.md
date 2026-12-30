@@ -28,6 +28,12 @@ Y_{i+1} = \frac{2\sigma_{i+1}}{e}(H-c)Y_i - \sigma_i\sigma_{i+1}Y_{i-1}.$$
 The factors $\sigma_i$ keep the numbers near one. A filter of degree $m$ applies $H$ $m$
 times and needs no inner products.
 
+A filter can be too strong. All bands then turn so close to the lowest state that rounding hides
+what is left between them, and the orthonormalization fails. The polynomial at the lowest
+eigenvalue, where 1 is its size on the damped interval, may be at most $1/\sqrt\epsilon$: 3e3 in
+single precision and 7e7 in double. The solver lowers the degree where needed. Silicon at
+25 Ry with degree 10 is far from this, at 15 to 40.
+
 The interval starts at the highest eigenvalue of the block. The highest bands sit at its
 edge and converge slowly, so a calculation needs a few more bands than it uses.
 

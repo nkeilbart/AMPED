@@ -43,47 +43,58 @@ TEST_CASE("a converged density has to be confirmed in double precision", "[scf][
     REQUIRE(precision.current() == filter_in_single);
 }
 
-TEST_CASE("bands leave single precision when their residual stops falling", "[scf][precision]") {
+TEST_CASE("bands leave single precision when their residual levels off", "[scf][precision]") {
     PrecisionSwitch precision = starting_with(in_single);
-    for (const double residual : {4e-5, 3e-5, 3.1e-5, 2.9e-5, 2.95e-5}) {
+    for (const double residual : {4e-5, 6e-5, 7e-5, 3e-5, 2.5e-5, 2.5e-5}) {
         precision.update(1e-3, residual, largest_eigenvalue);
         REQUIRE(precision.current() == in_single);
     }
-    precision.update(1e-3, 3.1e-5, largest_eigenvalue);
+    precision.update(1e-3, 2.45e-5, largest_eigenvalue);
     REQUIRE(precision.current() == filter_in_single);
 }
 
 TEST_CASE("the filter changes to double when rounding stops the density", "[scf][precision]") {
-    PrecisionSwitch precision = starting_with(filter_in_single);
-    // Falling fast, although the residual is where rounding holds it.
-    for (const double change : {1e-6, 4e-7, 1.6e-7, 6e-8}) {
-        precision.update(change, at_rounding, largest_eigenvalue);
-        REQUIRE(precision.current() == filter_in_single);
+    // Where rounding holds the residual depends on the system: here below the limit at which
+    // bands leave single precision, and above it.
+    for (const double residual : {at_rounding, above_rounding}) {
+        PrecisionSwitch precision = starting_with(filter_in_single);
+        // The density still falls fast, although the residual does not.
+        for (const double change : {1e-6, 6e-7, 4e-7, 2.5e-7, 1.5e-7}) {
+            precision.update(change, residual, largest_eigenvalue);
+            REQUIRE(precision.current() == filter_in_single);
+        }
+        precision.update(1.3e-7, residual, largest_eigenvalue);
+        REQUIRE(precision.current() == in_double);
+        precision.update(1e-7, residual, largest_eigenvalue);
+        REQUIRE(precision.current() == in_double);
     }
-    precision.update(1e-7, at_rounding, largest_eigenvalue);
-    REQUIRE(precision.current() == in_double);
-    precision.update(1e-7, at_rounding, largest_eigenvalue);
-    REQUIRE(precision.current() == in_double);
 }
 
-TEST_CASE("a loop that stalls for another reason keeps the fast filter", "[scf][precision]") {
-    // The density changes by more than the bands can account for.
-    PrecisionSwitch mixing = starting_with(filter_in_single);
-    for (int i = 0; i < 10; ++i) mixing.update(1e-4, at_rounding, largest_eigenvalue);
-    REQUIRE(mixing.current() == filter_in_single);
-    // The bands themselves are not there yet.
-    PrecisionSwitch solver = starting_with(filter_in_single);
-    for (int i = 0; i < 10; ++i) solver.update(1e-6, above_rounding, largest_eigenvalue);
-    REQUIRE(solver.current() == filter_in_single);
+TEST_CASE("the filter stays in single while the bands improve", "[scf][precision]") {
+    PrecisionSwitch precision = starting_with(filter_in_single);
+    double residual = at_rounding;
+    for (int i = 0; i < 20; ++i) {
+        precision.update(1e-7, residual, largest_eigenvalue);
+        residual *= 0.92;
+    }
+    REQUIRE(precision.current() == filter_in_single);
+}
+
+TEST_CASE("a stall that the bands do not explain ends the fast filter late", "[scf][precision]") {
+    PrecisionSwitch precision = starting_with(filter_in_single);
+    for (int i = 0; i < 9; ++i) precision.update(1e-4, at_rounding, largest_eigenvalue);
+    REQUIRE(precision.current() == filter_in_single);
+    precision.update(1e-4, at_rounding, largest_eigenvalue);
+    REQUIRE(precision.current() == in_double);
 }
 
 TEST_CASE("the stall of one precision does not count in the next", "[scf][precision]") {
     PrecisionSwitch precision = starting_with(in_single);
     for (int i = 0; i < 4; ++i) precision.update(1e-6, above_rounding, largest_eigenvalue);
     REQUIRE(precision.current() == filter_in_single);
-    for (int i = 0; i < 2; ++i) precision.update(1e-6, at_rounding, largest_eigenvalue);
+    for (int i = 0; i < 3; ++i) precision.update(1e-6, above_rounding, largest_eigenvalue);
     REQUIRE(precision.current() == filter_in_single);
-    precision.update(1e-6, at_rounding, largest_eigenvalue);
+    precision.update(1e-6, above_rounding, largest_eigenvalue);
     REQUIRE(precision.current() == in_double);
 }
 
