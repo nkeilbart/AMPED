@@ -41,8 +41,9 @@ void run(int coefficients, int bands) {
     BandBlock<S> result("result", bands, coefficients);
     Kokkos::deep_copy(block, S(1, 0));
     const DenseMatrix<S> factor = well_conditioned_factor<S>(bands);
-    LinearAlgebra linear_algebra(LinearAlgebraShape{
-        .max_dimension = bands, .emulation_workspace_bytes = usual_emulation_workspace});
+    LinearAlgebra linear_algebra(
+        LinearAlgebraShape{.max_dimension = bands,
+                           .emulation_workspace_bytes = emulation_workspace_for(bands, bands)});
 
     const double solve_ms = time_ms([&] { linear_algebra.solve_upper_triangular(factor, block); });
 

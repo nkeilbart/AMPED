@@ -25,6 +25,7 @@
 #include "amped/eigensolver/block_operations.hpp"
 #include "amped/hamiltonian/hamiltonian.hpp"
 
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -36,6 +37,15 @@ struct FilterInterval {
     double damped_to = 0;    ///< upper end: an upper bound on the whole spectrum
     double lowest = 0;       ///< an estimate of the lowest eigenvalue, where the filter is 1
 };
+
+/// How much more the filter keeps of the lowest state than of one at the edge of the damped
+/// interval: the Chebyshev polynomial at the lowest eigenvalue. Bands of norm one leave the
+/// filter with norms that differ by up to this factor.
+inline double filter_amplification(const FilterInterval& interval, int degree) {
+    const double half_width = (interval.damped_to - interval.damped_from) / 2;
+    const double centre = (interval.damped_to + interval.damped_from) / 2;
+    return std::cosh(degree * std::acosh((centre - interval.lowest) / half_width));
+}
 
 /// psi <- p(H) psi, with p the scaled Chebyshev polynomial of the given degree.
 ///

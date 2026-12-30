@@ -24,8 +24,12 @@ enum class ProductPrecision {
     /// The hardware's own arithmetic.
     native,
     /// Double precision emulated with fixed-point products wherever that is faster, on
-    /// NVIDIA cards with slow double precision: two to ten times for a hundred to several
-    /// hundred bands. The results differ from native ones by as much as rounding.
+    /// NVIDIA cards with slow double precision: up to ten times with several hundred bands.
+    ///
+    /// Each band has one scale in an overlap, and each coefficient has one across all bands
+    /// in a rotation. The error is that of native products as long as the bands have similar
+    /// norms. If their norms spread over a factor s, the smallest bands of a rotation lose
+    /// about that factor in accuracy.
     ///
     /// Emulation needs memory that is reserved when the LinearAlgebra is built (see
     /// LinearAlgebraShape). Without it, for small products, in single precision and on
@@ -33,7 +37,22 @@ enum class ProductPrecision {
     emulated,
 };
 
-inline constexpr std::size_t usual_emulation_workspace = std::size_t(256) << 20;
+/// The device memory that is enough for cuBLAS to do one emulated product of a block of
+/// `left` and a block of `right` bands or projectors, with `coefficients` each. Measured with
+/// cuBLAS 13.4 for 35 pairs of sizes from 64 x 64 to 4096 x 1024: never too little, close for
+/// large complex products, and up to 2.5 times too much for real ones.
+constexpr double emulated_product_bytes(int left, int right, double coefficients) {
+    const auto rounded_up = [](int size) { return (size + 511) / 512 * 512; };
+    const double rows = rounded_up(left);
+    const double columns = rounded_up(right);
+    return 34 * (coefficients * (rows + columns) + rows * columns);
+}
+
+/// The memory to reserve for emulated products of up to `left` x `right` bands or
+/// projectors: enough to take 4096 coefficients at a time, which costs little speed.
+constexpr std::size_t emulation_workspace_for(int left, int right) {
+    return static_cast<std::size_t>(emulated_product_bytes(left, right, 4096));
+}
 
 /// The sizes that determine how much scratch the linear algebra reserves.
 struct LinearAlgebraShape {
@@ -44,9 +63,9 @@ struct LinearAlgebraShape {
     /// number of k-points in a batch.
     int max_matrices = 1;
 
-    /// Device memory to reserve for emulated double-precision products, in bytes. Zero
-    /// turns emulation off. The products are cut into pieces that fit;
-    /// `usual_emulation_workspace` is enough for full speed up to a few thousand projectors.
+    /// Device memory to reserve for emulated double-precision products, in bytes: see
+    /// emulation_workspace_for. Zero turns emulation off. The products are cut into pieces
+    /// that fit. Those that do not fit even so are native.
     std::size_t emulation_workspace_bytes = 0;
 };
 
@@ -67,7 +86,7 @@ public:
     LinearAlgebra& operator=(const LinearAlgebra&) = delete;
 
     /// Whether products can be emulated: memory was reserved, and the hardware gains by it.
-    [[nodiscard]] bool emulation_reserved() const;
+    [[nodiscard]] bool can_emulate() const;
 
     /// overlap(i, j) = sum_g conj(left(i, g)) * right(j, g)
     template <Scalar S>

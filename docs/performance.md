@@ -83,15 +83,23 @@ products of two blocks of bands:
 
 `LinearAlgebra` uses these results in three ways:
 
-- **Pieces.** The memory that cuBLAS needs grows with the number of coefficients in one call.
-  In pieces it is small, at little or no cost in speed. A fixed reservation of 256 MB is used
-  (`usual_emulation_workspace`), and the pieces are made to fit.
+- **Pieces.** The memory that cuBLAS needs grows with the number of coefficients in one call. In
+  pieces of 4096 it is small, for no more than a third of the speed. For 64 silicon atoms 151 MB
+  are reserved. The need was measured from 64 x 64 to 4096 x 1024 (`emulated_product_bytes`), and
+  the pieces are made to fit.
 - **55 bits.** Left to itself cuBLAS chooses the number of bits for each product, which takes
   14 ms for the two products of the nonlocal potential below, instead of 8.2 ms. With 55 bits
   they differ from native ones by 2e-15 of the largest element, as much as rounding. With 45
   bits it is 2e-13.
 - **Only where it pays.** Emulation converts every element first. Small products, and those
   with few bands on one side, stay native. So do all products on cards with fast double precision.
+
+An emulated rotation loses accuracy when the bands have very different norms, about as much as
+their norms spread. Filtered bands do. With a strong filter, where the spread could reach a
+thousand, they are therefore orthonormalized by the triangular solve.
+
+The environment variable `CUBLAS_EMULATE_DOUBLE_PRECISION` overrides all this: 1 emulates native
+products too, 0 turns emulation off.
 
 ## Applying the inverse Cholesky factor
 
@@ -181,7 +189,7 @@ the step at 64 MB per call described above.
 |---|---|---|---|---|
 | AMPED, single, 16 bands on the grid | 3.5 ms | 2.4 ms | 1.1 ms | 0.027 ms |
 | AMPED, single, 128 bands on the grid | 5.1 ms | 4.0 ms | 1.1 ms | 0.040 ms |
-| AMPED, double, 16 bands on the grid | 29 ms | 21 ms | 8.6 ms | 0.23 ms |
+| AMPED, double, 16 bands on the grid | 30 ms | 21 ms | 9.2 ms | 0.23 ms |
 | AMPED, double, native products | 42 ms | 21 ms | 21 ms | 0.33 ms |
 | Quantum ESPRESSO `h_psi`, double | | | | about 0.37 ms |
 
@@ -201,10 +209,10 @@ degree 10.
 
 | | Single | Double |
 |---|---|---|
-| One iteration | 43 ms | 341 ms |
-| of which the filter (10 applications of H) | 36 ms | 295 ms |
-| orthonormalization | 0.6 ms | 5 ms |
-| Rayleigh-Ritz step, with the residual | 7 ms | 41 ms |
+| One iteration | 43 ms | 349 ms |
+| of which the filter (10 applications of H) | 36 ms | 301 ms |
+| orthonormalization | 0.6 ms | 6 ms |
+| Rayleigh-Ritz step, with the residual | 7 ms | 42 ms |
 | Top of the spectrum (6 Lanczos steps) | 1.7 ms | 4.3 ms |
 
 Starting from noise, the residual per band falls from 3.3 to 1e-3 hartree in 7 iterations,
@@ -235,18 +243,18 @@ and number of bands, one process.
 | | Iterations | Time | Total energy | GPU memory |
 |---|---|---|---|---|
 | AMPED, single, density to 1e-5 | 9 | 0.7 s | 9e-6 Ry above double | |
-| AMPED, double, density to 1e-7 | 13 | 6.5 s | | 1.1 GB |
+| AMPED, double, density to 1e-7 | 13 | 6.7 s | | 1.0 GB |
 | Quantum ESPRESSO, double, to 1e-8 Ry | 12 | 5.0 s | | |
 | Quantum ESPRESSO, double, to 1e-12 Ry | 19 | 7.8 s | | 1.4 GB |
 
 The total energy of the single-precision run moves by about 1e-5 Ry from step to step, so it
 is good to about that much here. The memory is what `nvidia-smi` shows above the idle card,
-including the CUDA runtime and, in double, 256 MB for emulated products.
+including the CUDA runtime and, in double, 151 MB for emulated products.
 
 In double precision Quantum ESPRESSO is faster. The reason is its solver, not the cost of
 applying the Hamiltonian: it applies it to a band about 6,300 times (estimated from its timing
 report), the Chebyshev filter here about 25,000 times. The degree of the filter makes little
-difference: with 8 to 12 the whole run takes 6.4 to 6.8 s.
+difference: with 8 to 12 the time of the whole run changes by 7 % at most.
 
 ## Which grid sizes are fast
 

@@ -135,12 +135,28 @@ TEMPLATE_TEST_CASE("the spectrum bound lies above the largest eigenvalue", "[eig
         largest = std::max(largest, values.back());
     }
 
-    for (const int steps : {1, 4, 6, 10, 20}) {
+    for (const int steps : {2, 4, 6, 10, 20}) {
         const double upper = spectrum_upper_bound(setup.hamiltonian, steps, setup.workspace);
         CAPTURE(steps, upper, largest);
         REQUIRE(upper >= largest);
         // Safe, but not so loose that the filter would lose its strength.
         REQUIRE(upper < 1.12 * largest);
+    }
+}
+
+TEST_CASE("the top of a tridiagonal matrix is found", "[eigensolver]") {
+    // Zeros on the diagonal and ones beside it: the largest eigenvalue of the n x n matrix is
+    // 2 cos(pi / (n + 1)), and the components of its eigenvector are proportional to
+    // sin(j pi / (n + 1)).
+    for (const int n : {1, 2, 3, 12, 40}) {
+        CAPTURE(n);
+        const detail::Tridiagonal matrix{.diagonal = std::vector<double>(n, 0.0),
+                                         .off_diagonal = std::vector<double>(n, 1.0)};
+        const double angle = std::numbers::pi / (n + 1);
+        const double top = detail::largest_eigenvalue(matrix);
+        REQUIRE(std::abs(top - 2 * std::cos(angle)) < 1e-13);
+        const double last = std::sqrt(2.0 / (n + 1)) * std::sin(n * angle);
+        REQUIRE(std::abs(detail::last_component(matrix, top) - last) < 1e-10);
     }
 }
 
@@ -178,6 +194,11 @@ TEST_CASE("the filter multiplies each eigenvector by the scaled Chebyshev polyno
         return chebyshev_polynomial(degree, (e - centre) / half_width) /
                chebyshev_polynomial(degree, (interval.lowest - centre) / half_width);
     };
+    // At the edge of the interval the unscaled polynomial is one.
+    REQUIRE(std::abs(filter_amplification(interval, degree) *
+                         std::abs(polynomial(interval.damped_from)) -
+                     1) < 1e-12);
+
     for (int k = 0; k < system.kpoints.count(); ++k) {
         for (int band = 0; band < compared_bands; ++band) {
             Complex<double> projection(0);
@@ -306,6 +327,45 @@ TEMPLATE_TEST_CASE("the eigenvalues agree with diagonalizing the full matrix", "
                 CAPTURE(k, band, eigenvalues(band, k), reference[k][band]);
                 REQUIRE(std::abs(eigenvalues(band, k) - reference[k][band]) < tolerance);
             }
+        }
+    }
+}
+
+TEST_CASE("emulated products give the bands of native ones", "[eigensolver]") {
+    // Enough plane waves and bands for the products of bands to be emulated.
+    const int many_bands = 100;
+    const System system(25.0);
+    REQUIRE(system.basis.size() >= 2000);
+    const LinearAlgebraShape shape{
+        .max_dimension = many_bands,
+        .max_matrices = system.kpoints.count(),
+        .emulation_workspace_bytes = emulation_workspace_for(many_bands, many_bands)};
+    LinearAlgebra linear_algebra(shape);
+    if (!linear_algebra.can_emulate()) SKIP("this hardware does not gain by emulated products");
+
+    const Vector<double> potential = model_potential(system);
+    Workspace<double> workspace(testing::shape_for(system, many_bands, 8));
+    // Degree 4 takes the emulated product to orthonormalize, 20 the triangular solve.
+    const int degree = GENERATE(4, 20);
+    const auto eigenvalues_with = [&](ProductPrecision products) {
+        const Hamiltonian<double> hamiltonian(system.basis, system.projectors, potential, workspace,
+                                              linear_algebra, products);
+        const ChebyshevOptions options{.degree = degree,
+                                       .product_orthonormalization_from = many_bands};
+        ChebyshevSolver<double> solver(hamiltonian, workspace, linear_algebra, options, products);
+        auto psi = testing::sample_bands<double>(system, many_bands, 1);
+        const VectorBatch<double> eigenvalues("eigenvalues", many_bands, system.kpoints.count());
+        solver.prepare(psi, eigenvalues);
+        for (int iteration = 0; iteration < 3; ++iteration) solver.iterate(psi, eigenvalues);
+        REQUIRE(deviation_from_orthonormal(linear_algebra, psi) < 1e-12);
+        return host_copy(eigenvalues);
+    };
+    const auto native = eigenvalues_with(ProductPrecision::native);
+    const auto emulated = eigenvalues_with(ProductPrecision::emulated);
+    for (int k = 0; k < system.kpoints.count(); ++k) {
+        for (int band = 0; band < many_bands; ++band) {
+            CAPTURE(degree, k, band);
+            REQUIRE(std::abs(native(band, k) - emulated(band, k)) < 1e-9);
         }
     }
 }

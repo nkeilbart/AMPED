@@ -93,7 +93,9 @@ public:
     double prepare(Block& psi, const Eigenvalues& eigenvalues) {
         require_usable(psi);
         clear_padding(hamiltonian_.basis(), psi);
-        orthonormalize(linear_algebra_, workspace_, method_for(psi), precision_, psi);
+        // The solve, because nothing is known about the norms of the starting bands.
+        orthonormalize(linear_algebra_, workspace_, OrthonormalizeBy::triangular_solve, precision_,
+                       psi);
         return rayleigh_ritz(hamiltonian_, linear_algebra_, workspace_, precision_, psi,
                              eigenvalues);
     }
@@ -117,7 +119,8 @@ public:
             throw std::runtime_error("ChebyshevSolver: needs at least two distinct eigenvalues");
         }
         chebyshev_filter(hamiltonian_, interval, options_.degree, workspace_, psi);
-        orthonormalize(linear_algebra_, workspace_, method_for(psi), precision_, psi);
+        const double norm_spread = filter_amplification(interval, options_.degree);
+        orthonormalize(linear_algebra_, workspace_, method_for(psi, norm_spread), precision_, psi);
         return rayleigh_ritz(hamiltonian_, linear_algebra_, workspace_, precision_, psi,
                              eigenvalues);
     }
@@ -146,12 +149,17 @@ private:
         }
     }
 
-    [[nodiscard]] OrthonormalizeBy method_for(const Block& psi) const {
+    /// How to orthonormalize bands whose norms differ by up to `norm_spread`.
+    [[nodiscard]] OrthonormalizeBy method_for(const Block& psi, double norm_spread) const {
         const bool product_is_faster =
             std::same_as<Real, double> && precision_ == ProductPrecision::emulated &&
-            linear_algebra_.emulation_reserved() &&
+            linear_algebra_.can_emulate() &&
             std::cmp_greater_equal(psi.extent(1), options_.product_orthonormalization_from);
-        return product_is_faster ? OrthonormalizeBy::product : OrthonormalizeBy::triangular_solve;
+        // An emulated product loses accuracy with the spread (see ProductPrecision). At 1e3
+        // the error is still about 1e-14.
+        const bool product_is_accurate = norm_spread < 1e3;
+        return product_is_faster && product_is_accurate ? OrthonormalizeBy::product
+                                                        : OrthonormalizeBy::triangular_solve;
     }
 
     const Hamiltonian<Real>& hamiltonian_;

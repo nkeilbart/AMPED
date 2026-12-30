@@ -21,13 +21,16 @@ namespace amped::testing {
 ///   species 0: projectors with l = 0, 1, 0 (the two with l = 0 are coupled)
 ///   species 1: one projector with l = 2
 struct ModelSystem {
-    static constexpr double cutoff = 10.0;
+    double cutoff = 10.0;  // hartree
 
     Cell cell{{{{7.0, 0.4, -0.3}, {0.6, 6.5, 0.5}, {-0.2, 0.7, 8.0}}}};
     KPoints kpoints = monkhorst_pack({2, 1, 1}, {0, 0, 1});
     PlaneWaveBasis basis{cell, fft_grid_for(cell, 4 * cutoff), kpoints, cutoff};
     Atoms atoms{{0, 1, 0}, {{0.1, 0.2, 0.3}, {0.6, 0.55, 0.8}, {0.9, 0.05, 0.45}}};
     NonlocalProjectors projectors{basis, atoms, species()};
+
+    ModelSystem() = default;
+    explicit ModelSystem(double other_cutoff) : cutoff(other_cutoff) {}
 
     static std::vector<Pseudopotential> species() {
         Pseudopotential first = empty_pseudopotential(10.0, 2001);

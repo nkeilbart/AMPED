@@ -19,7 +19,7 @@
 # The static checks run on two sources at a time; set LINT_JOBS for more.
 #
 # The static checks need a configured CPU build, because they read its compile
-# commands. The CUDA backend file is skipped: it cannot be parsed without the
+# commands. The files of the CUDA backend are skipped: they cannot be parsed without the
 # CUDA headers.
 set -uo pipefail
 
@@ -113,7 +113,7 @@ checked=$sources
 if $changed; then
     checked=$(affected_by "$(changed_sources)")
 fi
-checked=$(echo "$checked" | grep '\.cpp$' | grep -v '_cuda\.cpp$')
+checked=$(echo "$checked" | grep '\.cpp$' | grep -vE '_cuda(\.test)?\.cpp$')
 if $changed; then
     echo "static checks on $(echo -n "$checked" | grep -c . || true) sources affected by changes since $base"
 fi

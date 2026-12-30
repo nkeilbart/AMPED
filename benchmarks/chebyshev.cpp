@@ -47,9 +47,10 @@ void run(const Silicon& system) {
     Workspace<Real> workspace(shape);
     constexpr bool in_double = std::same_as<Real, double>;
     constexpr auto products = ProductPrecision::emulated;
-    LinearAlgebra linear_algebra(
-        LinearAlgebraShape{.max_dimension = band_count,
-                           .emulation_workspace_bytes = in_double ? usual_emulation_workspace : 0});
+    LinearAlgebra linear_algebra(LinearAlgebraShape{
+        .max_dimension = band_count,
+        .emulation_workspace_bytes =
+            in_double ? emulation_workspace_for(system.projectors.count(), band_count) : 0});
     const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, system.potential,
                                         workspace, linear_algebra, products);
     const ChebyshevOptions options;

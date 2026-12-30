@@ -44,8 +44,9 @@ void run(int n, int bands) {
     // Reuse the grid data as a (bands x coefficients) block for the overlap.
     BandBlock<S> block(grid.data(), bands, n * n * n);
     DenseMatrix<S> overlap("overlap", bands, bands);
-    LinearAlgebra linear_algebra(LinearAlgebraShape{
-        .max_dimension = bands, .emulation_workspace_bytes = usual_emulation_workspace});
+    LinearAlgebra linear_algebra(
+        LinearAlgebraShape{.max_dimension = bands,
+                           .emulation_workspace_bytes = emulation_workspace_for(bands, bands)});
     const double native_ms =
         time_ms([&] { linear_algebra.overlap(block, block, overlap, ProductPrecision::native); });
     const double emulated_ms =

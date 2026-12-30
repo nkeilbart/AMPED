@@ -17,7 +17,8 @@
 // with y the normalized eigenvector of T that belongs to theta. The second term is the
 // norm of H x - theta x for the approximate eigenvector x: how far theta can still move.
 //
-// This is safe in practice, not in theory. Without the margin of 5 %, the sum was between
+// The margin assumes that the top lies above zero, as kinetic energies do. The bound is safe
+// in practice, not in theory. Without the margin of 5 %, the sum was between
 // 3.4 % too low and 4.3 % too high in 240 runs from random vectors, with 2 to 10 steps, for
 // silicon in cells of 2 and 64 atoms.
 //
@@ -71,19 +72,20 @@ inline double largest_eigenvalue(const Tridiagonal& t) {
     return high;
 }
 
-/// The last component of the normalized eigenvector of T for its largest eigenvalue.
+/// The last component of the normalized eigenvector of T for its largest eigenvalue. The
+/// rows of T y = eigenvalue * y are solved from the last one up, starting with y = 1.
 inline double last_component(const Tridiagonal& t, double eigenvalue) {
-    double before = 0;
+    double below = 0;
     double current = 1;
     double squared_norm = 1;
-    for (std::size_t j = 0; j + 1 < t.diagonal.size(); ++j) {
-        const double coupled = j > 0 ? t.off_diagonal[j - 1] * before : 0;
-        const double next = ((eigenvalue - t.diagonal[j]) * current - coupled) / t.off_diagonal[j];
-        before = current;
-        current = next;
-        squared_norm += next * next;
+    for (std::size_t j = t.diagonal.size() - 1; j > 0; --j) {
+        const double above = ((eigenvalue - t.diagonal[j]) * current - t.off_diagonal[j] * below) /
+                             t.off_diagonal[j - 1];
+        below = current;
+        current = above;
+        squared_norm += above * above;
     }
-    return std::abs(current) / std::sqrt(squared_norm);
+    return 1 / std::sqrt(squared_norm);
 }
 
 }  // namespace detail
@@ -95,7 +97,7 @@ inline double last_component(const Tridiagonal& t, double eigenvalue) {
 template <RealScalar Real>
 double spectrum_upper_bound(const Hamiltonian<Real>& hamiltonian, int steps,
                             Workspace<Real>& workspace) {
-    if (steps < 1) throw std::invalid_argument("spectrum_upper_bound: needs at least one step");
+    if (steps < 2) throw std::invalid_argument("spectrum_upper_bound: needs two steps or more");
     const auto first = workspace.one_band_blocks.borrow();
     const auto second = workspace.one_band_blocks.borrow();
     const auto third = workspace.one_band_blocks.borrow();
@@ -117,9 +119,8 @@ double spectrum_upper_bound(const Hamiltonian<Real>& hamiltonian, int steps,
         hamiltonian.apply(current, next);
         const double alpha = inner_product(current, next);
         combine(1.0, next, -alpha, current, -beta, previous, next);
-        const double next_beta = std::sqrt(inner_product(next, next));
 
-        beta = next_beta;
+        beta = std::sqrt(inner_product(next, next));
         lanczos.diagonal.push_back(alpha);
         lanczos.off_diagonal.push_back(beta);
         // A vanishing residual means the vectors so far span an invariant

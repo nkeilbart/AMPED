@@ -94,6 +94,9 @@ if(AMPED_BUILD_TESTS)
     amped/scf/mixer.test.cpp
     amped/scf/occupations.test.cpp
     amped/xc/xc.test.cpp)
+  if(AMPED_LINEAR_ALGEBRA_BACKEND STREQUAL "cuda")
+    target_sources(amped_tests PRIVATE amped/device/linear_algebra_cuda.test.cpp)
+  endif()
   target_link_libraries(amped_tests PRIVATE amped_ground_state amped_hamiltonian amped_pseudopotential amped_basis amped_device amped_pseudopotential_reader
                                             Catch2::Catch2)
   if(AMPED_UNITY_TESTS)
