@@ -135,12 +135,12 @@ TEMPLATE_TEST_CASE("the spectrum bound lies above the largest eigenvalue", "[eig
         largest = std::max(largest, values.back());
     }
 
-    for (const int steps : {1, 4, 6, 10}) {
+    for (const int steps : {1, 4, 6, 10, 20}) {
         const double upper = spectrum_upper_bound(setup.hamiltonian, steps, setup.workspace);
         CAPTURE(steps, upper, largest);
         REQUIRE(upper >= largest);
         // Safe, but not so loose that the filter would lose its strength.
-        REQUIRE(upper < 1.4 * largest);
+        REQUIRE(upper < 1.12 * largest);
     }
 }
 

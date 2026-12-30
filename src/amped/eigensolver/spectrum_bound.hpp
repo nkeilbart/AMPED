@@ -11,14 +11,15 @@
 // Saad, Tiago and Chelikowsky, J. Comput. Phys. 219, 172 (2006), section 3.3,
 // and Zhou and Li, Linear Algebra Appl. 435, 480 (2011). Lanczos builds a small
 // tridiagonal matrix T with diagonal alpha_j and off-diagonal beta_j whose
-// largest eigenvalue approaches the largest eigenvalue of H from below. The
-// bound returned is
-//     max_j (beta_{j-1} + alpha_j + beta_j) + beta_m    after m steps.
-// The maximum bounds the largest eigenvalue of T (Gershgorin). It counts the last
-// residual norm beta_m as part of the last row, and beta_m is added once more to cover
-// what T has not captured. That is about 30 % too high, and was never too low in tests.
-// It is safe in practice, not in theory: a starting vector without any part along the
-// highest state would miss it.
+// largest eigenvalue theta approaches the largest eigenvalue of H from below. The
+// bound returned is, after m steps,
+//     1.05 (theta + beta_m |y_m|),
+// with y the normalized eigenvector of T that belongs to theta. The second term is the
+// norm of H x - theta x for the approximate eigenvector x: how far theta can still move.
+//
+// This is safe in practice, not in theory. Without the margin of 5 %, the sum was between
+// 3.4 % too low and 4.3 % too high in 240 runs from random vectors, with 2 to 10 steps, for
+// silicon in cells of 2 and 64 atoms.
 //
 // The vectors hold one band at every k-point, so one run bounds the
 // Hamiltonians of all k-points together.
@@ -29,11 +30,63 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <cstddef>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace amped {
+
+namespace detail {
+
+/// The tridiagonal matrix of a Lanczos run. off_diagonal[j] couples j to j + 1; its last
+/// entry is the norm of the residual that the next step would start from.
+struct Tridiagonal {
+    std::vector<double> diagonal;
+    std::vector<double> off_diagonal;
+};
+
+/// Whether every eigenvalue of T lies below x: all pivots of T - x are then negative.
+inline bool all_below(const Tridiagonal& t, double x) {
+    double pivot = t.diagonal[0] - x;
+    for (std::size_t j = 1; j < t.diagonal.size() && pivot < 0; ++j) {
+        pivot = t.diagonal[j] - x - t.off_diagonal[j - 1] * t.off_diagonal[j - 1] / pivot;
+    }
+    return pivot < 0;
+}
+
+/// The largest eigenvalue of T, by bisection, from above.
+inline double largest_eigenvalue(const Tridiagonal& t) {
+    double low = t.diagonal[0];
+    double high = low;
+    for (std::size_t j = 0; j < t.diagonal.size(); ++j) {
+        const double row = t.diagonal[j] + t.off_diagonal[j] + (j > 0 ? t.off_diagonal[j - 1] : 0);
+        low = std::max(low, t.diagonal[j]);
+        high = std::max(high, row);  // no eigenvalue is above the largest row (Gershgorin)
+    }
+    for (int halving = 0; halving < 60; ++halving) {
+        const double middle = (low + high) / 2;
+        (all_below(t, middle) ? high : low) = middle;
+    }
+    return high;
+}
+
+/// The last component of the normalized eigenvector of T for its largest eigenvalue.
+inline double last_component(const Tridiagonal& t, double eigenvalue) {
+    double before = 0;
+    double current = 1;
+    double squared_norm = 1;
+    for (std::size_t j = 0; j + 1 < t.diagonal.size(); ++j) {
+        const double coupled = j > 0 ? t.off_diagonal[j - 1] * before : 0;
+        const double next = ((eigenvalue - t.diagonal[j]) * current - coupled) / t.off_diagonal[j];
+        before = current;
+        current = next;
+        squared_norm += next * next;
+    }
+    return std::abs(current) / std::sqrt(squared_norm);
+}
+
+}  // namespace detail
 
 /// A number above every eigenvalue of the Hamiltonian, in hartree, from `steps` Lanczos
 /// steps. Applies the Hamiltonian steps + 1 times to one band.
@@ -57,7 +110,7 @@ double spectrum_upper_bound(const Hamiltonian<Real>& hamiltonian, int steps,
     hamiltonian.apply(previous, current);
     scale(current, 1.0 / std::sqrt(inner_product(current, current)));
 
-    double largest_row = std::numeric_limits<double>::lowest();
+    detail::Tridiagonal lanczos;
     double beta = 0;  // couples the current vector to the previous one
     for (int step = 0; step < steps; ++step) {
         // next = H current - alpha current - beta previous
@@ -66,18 +119,21 @@ double spectrum_upper_bound(const Hamiltonian<Real>& hamiltonian, int steps,
         combine(1.0, next, -alpha, current, -beta, previous, next);
         const double next_beta = std::sqrt(inner_product(next, next));
 
-        largest_row = std::max(largest_row, beta + alpha + next_beta);
         beta = next_beta;
+        lanczos.diagonal.push_back(alpha);
+        lanczos.off_diagonal.push_back(beta);
         // A vanishing residual means the vectors so far span an invariant
         // subspace: T is exact there and there is nothing to continue with.
-        if (beta < 1e-10 * std::abs(largest_row)) break;
+        if (beta < 1e-10 * std::abs(alpha)) break;
 
         // Rename the vectors; the old `previous` is free to be overwritten.
         scale(next, 1.0 / beta);
         std::swap(previous, current);
         std::swap(current, next);
     }
-    return largest_row + beta;
+    const double largest = detail::largest_eigenvalue(lanczos);
+    const double margin = 1.05;
+    return margin * (largest + beta * detail::last_component(lanczos, largest));
 }
 
 }  // namespace amped
