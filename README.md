@@ -18,7 +18,8 @@ Under construction. It cannot run a calculation yet. There so far:
   memory,
 - the plane-wave basis,
 - norm-conserving pseudopotentials: the file reader, the local potential and the
-  projectors.
+  projectors,
+- the Hamiltonian, applied to all bands at all k-points.
 
 The design and the build order are in [docs/design.md](docs/design.md), timings in
 [docs/performance.md](docs/performance.md).
@@ -67,6 +68,7 @@ sphinx-build -W --keep-going docs build-docs
 |---|---|
 | `src/amped/device/` | The device layer: arrays, parallel loops, FFTs and linear algebra; the only code that calls vendor libraries |
 | `src/amped/basis/` | Cell, k-points, FFT grid, plane waves, and moving bands to and from the grid |
+| `src/amped/hamiltonian/` | The Hamiltonian applied to a block of bands |
 | `src/amped/pseudopotential/` | The local potential on the grid and the projectors on plane waves |
 | `src/amped/pseudopotential_reader/` | Reader for pseudopotential files (UPF); needs only the C++ standard library |
 | `src/amped/testing/` | Test entry point and shared test helpers |
