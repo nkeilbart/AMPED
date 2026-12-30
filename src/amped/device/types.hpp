@@ -9,6 +9,7 @@
 #include <Kokkos_Core.hpp>
 
 #include <concepts>
+#include <stdexcept>
 #include <type_traits>
 
 namespace amped {
@@ -112,9 +113,13 @@ DenseMatrix<S> leading_columns(const DenseMatrix<S>& matrix, int count) {
 
 /// A dense matrix read as a block of bands with rows and columns exchanged:
 /// entry (row, column) of the matrix is entry (column, row) of the block. The
-/// matrix must be contiguous, as whole matrices and their leading columns are.
+/// matrix must be contiguous, as whole matrices and their leading columns are;
+/// any other is refused.
 template <typename S>
 BandBlock<S> transposed(const DenseMatrix<S>& matrix) {
+    if (!matrix.span_is_contiguous()) {
+        throw std::invalid_argument("transposed: the matrix is not contiguous");
+    }
     return BandBlock<S>(matrix.data(), matrix.extent(1), matrix.extent(0));
 }
 
