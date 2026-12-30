@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The self-consistent ground state.
+//
+// The Hamiltonian depends on the electron density through the Hartree and
+// exchange-correlation potentials, and the density depends on the bands of the
+// Hamiltonian. The ground state is the density that is consistent with itself.
+// It is found by iterating:
+//     1. improve the bands in the potential of the current input density
+//        (one pass of the Chebyshev solver; the bands need not be converged
+//        while the density still changes)
+//     2. compute the density of the bands, the output density
+//     3. compute the total energy
+//     4. mix input and output into the next input density (scf/mixer.hpp)
+//        and rebuild the potential from it
+// until output and input agree.
+//
+// The energy is the Kohn-Sham energy of the current bands and their own
+// density n_out. Its one-electron part comes from the band energy, which was
+// computed in the potential V_in of the input density:
+//     E_one = sum of w * eigenvalue - integral of (V_in - V_ion) n_out,
+// with V_ion the local pseudopotential. Subtracting the integral removes the
+// Hartree and exchange-correlation parts of V_in from the band energy, which
+// are then added properly as E_H[n_out] and E_xc[n_out].
+#pragma once
+
+#include "amped/density/atomic_density.hpp"
+#include "amped/density/density.hpp"
+#include "amped/density/grid_functions.hpp"
+#include "amped/eigensolver/chebyshev_solver.hpp"
+#include "amped/energy/ewald.hpp"
+#include "amped/energy/total_energy.hpp"
+#include "amped/potential/exchange_correlation.hpp"
+#include "amped/potential/hartree.hpp"
+#include "amped/pseudopotential/local_potential.hpp"
+#include "amped/scf/mixer.hpp"
+#include "amped/scf/occupations.hpp"
+
+#include <functional>
+#include <vector>
+
+namespace amped {
+
+struct ScfOptions {
+    /// The loop ends when the input and output densities differ by less than
+    /// this, as the integral of |n_out - n_in| divided by the number of
+    /// electrons.
+    double density_tolerance = 1e-7;
+
+    int max_iterations = 60;
+
+    /// Solver passes in the first iteration, which starts from random bands,
+    /// and in every later one.
+    int first_solver_passes = 4;
+    int solver_passes = 1;
+
+    ChebyshevOptions solver;
+};
+
+/// What one iteration found.
+struct ScfIteration {
+    int number = 0;
+    Energies energies;
+    /// Integral of |n_out - n_in| per electron.
+    double density_change = 0;
+    /// Root-mean-square residual of all bands, in hartree (see rayleigh_ritz).
+    double band_residual = 0;
+    /// Whether density_change is below the tolerance.
+    bool converged = false;
+};
+
+/// The physical system: what is being computed, as opposed to how.
+struct PhysicalSystem {
+    const PlaneWaveBasis& basis;
+    const DensityGrid& density_grid;
+    const Atoms& atoms;
+    const std::vector<Pseudopotential>& pseudopotentials;
+    const NonlocalProjectors& projectors;
+    xc::Functional functional;
+};
+
+namespace detail {
+
+/// The charge of each ion: the valence charge of its species.
+inline std::vector<double> ion_charges(const Atoms& atoms,
+                                       const std::vector<Pseudopotential>& pseudopotentials) {
+    std::vector<double> charges;
+    charges.reserve(atoms.species().size());
+    for (const int species : atoms.species()) {
+        charges.push_back(pseudopotentials.at(species).valence_charge);
+    }
+    return charges;
+}
+
+}  // namespace detail
+
+template <RealScalar Real>
+class GroundState {
+public:
+    using Block = CoefficientBlock<Complex<Real>>;
+    using Eigenvalues = VectorBatch<Real>;
+    using Observer = std::function<void(const ScfIteration&)>;
+
+    /// Everything passed by reference must outlive this object. The workspace
+    /// and linear algebra must have been built for the bands that run() is
+    /// given, and the linear algebra for as many matrices as there are
+    /// k-points.
+    GroundState(const PhysicalSystem& system, Workspace<Real>& workspace,
+                LinearAlgebra& linear_algebra, const ScfOptions& options = {})
+        : system_(system),
+          workspace_(workspace),
+          options_(options),
+          points_(system.density_grid.point_count()),
+          electrons_(electron_count(system.atoms, system.pseudopotentials)),
+          ewald_(ewald_energy(system.basis.cell(), system.atoms,
+                              detail::ion_charges(system.atoms, system.pseudopotentials))),
+          ion_potential_("amped::GroundState::ion_potential", points_),
+          potential_("amped::GroundState::potential", points_),
+          input_density_("amped::GroundState::input_density", points_),
+          output_density_("amped::GroundState::output_density", points_),
+          hamiltonian_(system.basis, system.projectors, potential_, workspace, linear_algebra),
+          solver_(hamiltonian_, workspace, linear_algebra, options.solver),
+          mixer_(points_) {
+        local_pseudopotential(system.density_grid.basis(), system.atoms, system.pseudopotentials,
+                              ion_potential_);
+        atomic_starting_density(system.density_grid, system.atoms, system.pseudopotentials,
+                                input_density_);
+        build_potential();
+    }
+
+    /// Iterates to self-consistency, starting from the superposition of atomic
+    /// densities and random bands. On return `psi` holds the bands and
+    /// `eigenvalues`, indexed (band, k-point), their energies in hartree.
+    /// `observer`, if given, is called after every iteration.
+    ///
+    /// Returns the last iteration. Look at its `converged`: the loop also ends when the
+    /// iterations run out.
+    ScfIteration run(Block& psi, const Eigenvalues& eigenvalues, const Observer& observer = {}) {
+        const VectorBatch<double> weights("amped::GroundState::weights", psi.extent(1),
+                                          psi.extent(0));
+        fill_lowest_bands(electrons_, system_.basis.kpoints(), weights);
+        fill_with_noise(psi);
+        solver_.prepare(psi, eigenvalues);
+        mixer_.reset();
+
+        ScfIteration iteration;
+        for (int number = 1; number <= options_.max_iterations; ++number) {
+            const int passes = number == 1 ? options_.first_solver_passes : options_.solver_passes;
+            iteration = iterate(passes, weights, psi, eigenvalues);
+            iteration.number = number;
+            if (observer) observer(iteration);
+            if (iteration.converged) break;
+        }
+        return iteration;
+    }
+
+    /// The density of the last iteration's bands, in electrons per bohr^3,
+    /// one value per grid point.
+    [[nodiscard]] const Vector<double>& density() const { return output_density_; }
+
+    [[nodiscard]] double electrons() const { return electrons_; }
+
+private:
+    /// One iteration: steps 1 to 4 of the description at the top of the file.
+    ScfIteration iterate(int solver_passes, const VectorBatch<double>& weights, Block& psi,
+                         const Eigenvalues& eigenvalues) {
+        ScfIteration result;
+        solver_.refresh_upper_bound();
+        for (int pass = 0; pass < solver_passes; ++pass) {
+            result.band_residual = solver_.iterate(psi, eigenvalues);
+        }
+        {
+            const auto grid = workspace_.grid_blocks.borrow();
+            density_of(system_.basis, hamiltonian_.fft(), psi, weights, grid.view(),
+                       output_density_);
+        }
+        const double volume_per_point = system_.density_grid.volume_per_point();
+        result.energies = energies_of_output(band_energy(weights, eigenvalues));
+        result.density_change = volume_per_point *
+                                sum_of_absolute_difference(output_density_, input_density_) /
+                                electrons_;
+        result.converged = result.density_change < options_.density_tolerance;
+
+        mixer_.mix(input_density_, output_density_);
+        build_potential();
+        return result;
+    }
+
+    /// The energy of the current bands and their density (see the top of the
+    /// file). Must be called while potential_ is still that of the input
+    /// density the bands were computed in. Overwrites potential_, which must be built
+    /// again afterwards.
+    Energies energies_of_output(double band_energy) {
+        const DensityGrid& grid = system_.density_grid;
+        Energies energies;
+        energies.one_electron =
+            band_energy - grid.volume_per_point() *
+                              sum_of_difference_times(potential_, ion_potential_, output_density_);
+        // Only the energies are wanted from here on. The potentials that come with them are
+        // added to potential_, which has served its purpose.
+        energies.hartree = add_hartree(grid, output_density_, potential_);
+        energies.exchange_correlation =
+            add_exchange_correlation(system_.functional, grid, output_density_, potential_);
+        energies.ewald = ewald_;
+        return energies;
+    }
+
+    /// potential = V_ion + V_H[n] + V_xc[n] for the input density n. The
+    /// Hamiltonian reads this array.
+    void build_potential() {
+        copy_values(ion_potential_, potential_);
+        add_hartree(system_.density_grid, input_density_, potential_);
+        add_exchange_correlation(system_.functional, system_.density_grid, input_density_,
+                                 potential_);
+    }
+
+    PhysicalSystem system_;
+    Workspace<Real>& workspace_;
+    ScfOptions options_;
+    std::size_t points_;
+    double electrons_;
+    double ewald_;
+
+    Vector<double> ion_potential_;
+    Vector<double> potential_;
+    Vector<double> input_density_;
+    Vector<double> output_density_;
+
+    Hamiltonian<Real> hamiltonian_;
+    ChebyshevSolver<Real> solver_;
+    PulayMixer mixer_;
+};
+
+}  // namespace amped

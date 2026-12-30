@@ -68,6 +68,9 @@ public:
 
     [[nodiscard]] const PlaneWaveBasis& basis() const { return basis_; }
 
+    /// The FFT planned for the grid blocks of the workspace.
+    [[nodiscard]] const BatchedFft<Real>& fft() const { return fft_; }
+
 private:
     /// Plans the transforms for the workspace's grid scratch, handing it to the
     /// FFT library in pieces of the size that is fastest on this machine.
