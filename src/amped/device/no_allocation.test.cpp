@@ -44,6 +44,10 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
     BatchedFft<Real> fft(grid_setup.view());
     Kokkos::deep_copy(grid_setup.view(), S(1, 0));
 
+    // Kokkos allocates its own scratch memory for reductions once per program, at the
+    // first reduction. Without this one, the test would depend on what ran before it.
+    sum_over<Real>("first_reduction", extents(1), AMPED_KERNEL(int, Real& sum) { sum += Real(1); });
+
     // The loop: nothing here may allocate or copy.
     AllocationCounter counter;
     Real largest = 0;
