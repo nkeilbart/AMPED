@@ -33,6 +33,11 @@ struct RadialProjector {
     /// convention of the program that wrote it: ONCVPSP normalizes the projectors,
     /// ld1.x does not. Only together with the coupling do they have a meaning.
     std::vector<double> values;
+
+    /// The number of mesh points after which this projector is zero; the size of the mesh
+    /// if the file does not say. The projectors of a species are integrated up to the
+    /// largest of these, since that is how the programs that make the files use them.
+    std::size_t points = 0;
 };
 
 struct Pseudopotential {

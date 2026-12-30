@@ -62,6 +62,7 @@ TEST_CASE("a UPF file is read and converted to hartree", "[pseudopotential][upf]
     REQUIRE(p.projectors[0].angular_momentum == 0);
     REQUIRE(p.projectors[1].angular_momentum == 1);
     REQUIRE(p.projectors[1].values == std::vector<double>{0.0, 0.5, 0.7, 0.5, 0.0});
+    REQUIRE(p.projectors[1].points == 4);
 
     REQUIRE(p.atomic_density == std::vector<double>{0.0, 0.2, 0.4, 0.2, 0.1});
 }

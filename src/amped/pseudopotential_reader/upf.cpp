@@ -64,6 +64,15 @@ std::string projector_name(int number) {
     return "PP_BETA." + std::to_string(number);
 }
 
+/// The number of mesh points on which a projector is not zero.
+std::size_t points_of(const XmlElement& projector, std::size_t mesh_size) {
+    constexpr std::string_view name = "cutoff_radius_index";
+    if (!projector.attributes.contains(name)) return mesh_size;
+    const int points = projector.integer(name);
+    const bool usable = points > 0 && std::cmp_less_equal(points, mesh_size);
+    return usable ? static_cast<std::size_t>(points) : mesh_size;
+}
+
 std::vector<RadialProjector> read_projectors(std::string_view nonlocal, int count,
                                              std::size_t mesh_size) {
     std::vector<RadialProjector> projectors;
@@ -72,8 +81,9 @@ std::vector<RadialProjector> read_projectors(std::string_view nonlocal, int coun
         const XmlElement element = require_element(nonlocal, name);
         const int angular_momentum = element.integer("angular_momentum");
         if (angular_momentum < 0) fail(name + " has a negative angular momentum");
-        projectors.push_back(
-            {.angular_momentum = angular_momentum, .values = numbers_of(element, name, mesh_size)});
+        projectors.push_back({.angular_momentum = angular_momentum,
+                              .values = numbers_of(element, name, mesh_size),
+                              .points = points_of(element, mesh_size)});
     }
     if (find_element(nonlocal, projector_name(count + 1))) {
         fail("there are more projectors than the header says");
