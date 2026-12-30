@@ -1,0 +1,29 @@
+# The device layer: the only code that calls vendor libraries.
+add_library(
+  amped_device
+  amped/device/allocation_counter.cpp
+  amped/device/linear_algebra_${AMPED_LINEAR_ALGEBRA_BACKEND}.cpp)
+target_include_directories(amped_device PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(
+  amped_device
+  PUBLIC Kokkos::kokkos KokkosFFT::fft
+  PRIVATE ${AMPED_LINEAR_ALGEBRA_LIBRARIES})
+
+# Unit tests sit next to the code they test, as <name>.test.cpp.
+if(AMPED_BUILD_TESTS)
+  add_executable(
+    amped_tests
+    amped/testing/main.cpp
+    amped/device/allocation_counter.test.cpp
+    amped/device/fft.test.cpp
+    amped/device/linear_algebra.test.cpp
+    amped/device/parallel.test.cpp
+    amped/device/workspace.test.cpp
+    amped/device/no_allocation.test.cpp)
+  target_link_libraries(amped_tests PRIVATE amped_device Catch2::Catch2)
+  if(AMPED_UNITY_TESTS)
+    set_target_properties(amped_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE
+                                                 ${AMPED_UNITY_TESTS_BATCH})
+  endif()
+  add_test(NAME amped_tests COMMAND amped_tests)
+endif()

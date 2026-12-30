@@ -1,0 +1,2 @@
+add_executable(device_layer_benchmark device_layer.cpp)
+target_link_libraries(device_layer_benchmark PRIVATE amped_device)
