@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "amped/device/allocation_counter.hpp"
 
+#include "amped/device/parallel.hpp"
+
 #include <Kokkos_Core.hpp>
 
 #include <atomic>
@@ -31,9 +33,16 @@ void on_deep_copy(Kokkos::Tools::SpaceHandle /*to_space*/, const char* /*to_labe
     ++deep_copy_count;
 }
 
+/// Kokkos allocates scratch memory of its own once per program, at the first reduction.
+/// This is that reduction, so that a count does not depend on what ran before.
+void reduce_once() {
+    sum_over<double>("first_reduction", extents(1), AMPED_KERNEL(int, double& sum) { sum += 1; });
+}
+
 }  // namespace
 
 AllocationCounter::AllocationCounter() {
+    reduce_once();
     if (counter_exists.exchange(true)) {
         throw std::logic_error("AllocationCounter: another counter is already active");
     }

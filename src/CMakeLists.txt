@@ -33,8 +33,19 @@ add_library(
   amped_pseudopotential
   amped/pseudopotential/local_potential.cpp
   amped/pseudopotential/projectors.cpp
-  amped/pseudopotential/radial.cpp)
+  amped/pseudopotential/radial.cpp
+  amped/pseudopotential/superposition.cpp)
 target_link_libraries(amped_pseudopotential PUBLIC amped_basis amped_pseudopotential_reader)
+
+# The density of the electrons, and the potentials that depend on it. The functionals in
+# amped/xc are headers that need only the C++ standard library.
+add_library(
+  amped_density
+  amped/density/atomic_density.cpp
+  amped/density/density_grid.cpp
+  amped/potential/exchange_correlation.cpp
+  amped/potential/hartree.cpp)
+target_link_libraries(amped_density PUBLIC amped_pseudopotential)
 
 # The Hamiltonian is made of templates, so there is nothing to compile here.
 add_library(amped_hamiltonian INTERFACE)
@@ -61,15 +72,18 @@ if(AMPED_BUILD_TESTS)
     amped/basis/kpoints.test.cpp
     amped/basis/plane_waves.test.cpp
     amped/basis/transfer.test.cpp
+    amped/density/density.test.cpp
     amped/eigensolver/chebyshev_solver.test.cpp
     amped/hamiltonian/hamiltonian.test.cpp
+    amped/potential/potential.test.cpp
     amped/pseudopotential/local_potential.test.cpp
     amped/pseudopotential/projectors.test.cpp
     amped/pseudopotential/radial.test.cpp
     amped/pseudopotential/spherical_harmonics.test.cpp
     amped/pseudopotential_reader/upf.test.cpp
-    amped/pseudopotential_reader/xml_reader.test.cpp)
-  target_link_libraries(amped_tests PRIVATE amped_eigensolver amped_hamiltonian amped_pseudopotential amped_basis amped_device amped_pseudopotential_reader
+    amped/pseudopotential_reader/xml_reader.test.cpp
+    amped/xc/xc.test.cpp)
+  target_link_libraries(amped_tests PRIVATE amped_density amped_eigensolver amped_hamiltonian amped_pseudopotential amped_basis amped_device amped_pseudopotential_reader
                                             Catch2::Catch2)
   if(AMPED_UNITY_TESTS)
     set_target_properties(amped_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE

@@ -67,19 +67,6 @@ void collect_kinetic_and_local(const PlaneWaveBasis& basis,
         });
 }
 
-/// Sets the bands of the grid block from number `first` on to zero. A pass with fewer
-/// bands than the block holds transforms the others too, and what is left in them would
-/// grow from pass to pass until it overflows.
-template <RealScalar Real>
-void clear_unused_bands(const GridBlock<Complex<Real>>& grid, int first) {
-    const auto points = flattened(grid);
-    for_each(
-        "clear_unused_bands", extents(points.extent(0), points.extent(1) - first, points.extent(2)),
-        AMPED_KERNEL(int k, int band, int point) {
-            points(k, first + band, point) = Complex<Real>(0);
-        });
-}
-
 }  // namespace detail
 
 /// h_psi = (T + V) psi for every band of the block.
@@ -111,7 +98,7 @@ void apply_kinetic_and_local(const PlaneWaveBasis& basis, const BatchedFft<Real>
         const BandRange bands{.first = first,
                               .count = std::min(bands_per_pass, band_count - first)};
         coefficients_to_grid(basis, psi, bands, grid);
-        if (bands.count < bands_per_pass) detail::clear_unused_bands(grid, bands.count);
+        if (bands.count < bands_per_pass) clear_unused_bands(grid, bands.count);
         fft.to_real(grid);
         detail::multiply_by_potential(potential, grid);
         fft.to_reciprocal_unscaled(grid);
