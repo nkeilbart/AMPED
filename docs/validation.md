@@ -16,6 +16,8 @@ the same cell, cutoff and pseudopotential file.
 | Hartree and PBE potential on every grid point, and their energies, for the density of a finished `pw.x` run | Two silicon atoms, a skewed cell, 8 k-points | Potentials within 6e-15 Ry; energies within 1e-13 Ry |
 | Sum of atomic densities in reciprocal space | The same | Within 7e-11; values up to 0.03 |
 | One turn of the self-consistent loop: the potential of that density, its bands, and their density | The same | Occupied eigenvalues within 7e-10 Ry; density within 1.5e-9 of at most 0.093 electrons per bohr³ |
+| Self-consistent ground state | Two silicon atoms, a skewed cell, 8 k-points, 30 Ry | One-electron, Hartree and exchange-correlation energy within 5e-9 Ry, eigenvalues within 9e-10 Ry, Ewald energy within 4e-8 Ry |
+| Self-consistent ground state | 64 silicon atoms, 25 Ry, 144 bands | The same three energies within 1e-6 Ry and their sum within 3e-8 Ry, at a density converged to 1e-7; Ewald energy 2.88e-6 Ry higher, see below |
 
 The first two are unit tests, in `src/amped/basis/plane_waves.test.cpp`. They compare
 with numbers that `pw.x` printed. A unit test in `src/amped/xc/xc.test.cpp` compares the LDA and
@@ -30,6 +32,10 @@ the routines of Quantum ESPRESSO.
 
 ## Known differences
 
+- **Ewald energy:** Quantum ESPRESSO ends its two sums earlier. It drops real-space terms
+  beyond erfc(4) and reciprocal-space terms beyond the density cutoff. Added up, the
+  dropped terms are 2.885e-6 Ry for the 64 atoms and 3.85e-8 Ry for the two, which are the
+  differences seen. AMPED sums until the terms are below rounding.
 - **A cutoff exactly on a group of equivalent plane waves:** AMPED takes the whole group.
   Quantum ESPRESSO compares without a tolerance, so rounding can split it.
 - **Weights of the k-points:** they sum to one in AMPED and to two in Quantum ESPRESSO,

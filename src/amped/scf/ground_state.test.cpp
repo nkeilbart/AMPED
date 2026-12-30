@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "amped/scf/ground_state.hpp"
+
+#include "amped/device/allocation_counter.hpp"
+#include "amped/pseudopotential/testing.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_template_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <numbers>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+namespace amped::ground_state_test {
+
+using Catch::Approx;
+
+namespace {
+
+/// A model atom with four valence electrons: the potential of a Gaussian
+/// charge, -Z erf(r / (sqrt(2) w)) / r, one s projector, and a Gaussian
+/// atomic density.
+Pseudopotential model_atom() {
+    const double charge = 4.0;
+    const double width = 0.6;
+    Pseudopotential p = testing::empty_pseudopotential(12.0, 2401);
+    p.valence_charge = charge;
+    for (std::size_t i = 0; i < p.radius.size(); ++i) {
+        const double r = p.radius[i];
+        const double scaled = r / (std::numbers::sqrt2 * width);
+        // The limit at r = 0 is -Z sqrt(2 / pi) / w.
+        p.local_potential[i] = r == 0 ? -charge * std::sqrt(2 / std::numbers::pi) / width
+                                      : -charge * std::erf(scaled) / r;
+        p.atomic_density.push_back(4 * std::numbers::pi * r * r * charge /
+                                   std::pow(2 * std::numbers::pi, 1.5) * std::exp(-r * r / 2));
+    }
+    testing::add_gaussian_projector(p, 0, 0.7);
+    p.coupling = {1.5};
+    return p;
+}
+
+/// Two model atoms in a skewed cell, with two k-points: 8 electrons, so the
+/// lowest four of the eight bands are full. Or the same cell repeated along the third
+/// axis, with the gamma point only.
+struct Model {
+    static constexpr double cutoff = 8.0;
+
+    int repeats = 1;
+    int occupied_bands = 4 * repeats;
+    int band_count = repeats == 1 ? 8 : occupied_bands + 8;
+    Cell cell{{{{8.0, 0.3, 0.0}, {0.0, 7.5, 0.4}, {0.2 * repeats, 0.0, 8.5 * repeats}}}};
+    GridShape shape = fft_grid_for(cell, 4 * cutoff);
+    KPoints kpoints = repeats == 1 ? monkhorst_pack({2, 1, 1}) : gamma_point();
+    PlaneWaveBasis basis{cell, shape, kpoints, cutoff};
+    DensityGrid density_grid{cell, shape, 4 * cutoff};
+    Atoms atoms = repeated_atoms(repeats);
+    std::vector<Pseudopotential> species{model_atom()};
+    NonlocalProjectors projectors{basis, atoms, species};
+    PhysicalSystem system{.basis = basis,
+                          .density_grid = density_grid,
+                          .atoms = atoms,
+                          .pseudopotentials = species,
+                          .projectors = projectors,
+                          .functional = xc::Functional::pbe};
+
+    explicit Model(int repeats_of_cell = 1) : repeats(repeats_of_cell) {}
+
+    static Atoms repeated_atoms(int repeats) {
+        std::vector<Vector3> fractional;
+        for (int i = 0; i < repeats; ++i) {
+            fractional.push_back({0.1, 0.15, (0.2 + i) / repeats});
+            fractional.push_back({0.45, 0.4, (0.5 + i) / repeats});
+        }
+        return {std::vector<int>(fractional.size(), 0), fractional};
+    }
+
+    [[nodiscard]] WorkspaceShape workspace_shape() const {
+        WorkspaceShape result;
+        result.kpoints = kpoints.count();
+        result.bands = band_count;
+        result.coefficients = basis.size();
+        result.grid = shape;
+        result.fft_bands = 4;
+        result.projectors = projectors.count();
+        return result;
+    }
+
+    [[nodiscard]] LinearAlgebraShape linear_algebra_shape() const {
+        return {.max_dimension = band_count, .max_matrices = kpoints.count()};
+    }
+};
+
+struct Result {
+    ScfIteration last;
+    double first_energy = 0;
+    double electrons_in_density = 0;
+    std::vector<double> lowest_eigenvalues;
+    int allocations_after_second_iteration = 0;
+};
+
+template <typename Real>
+Result ground_state(const Model& model, const ScfOptions& options = {}) {
+    Workspace<Real> workspace(model.workspace_shape());
+    LinearAlgebra linear_algebra(model.linear_algebra_shape());
+    GroundState<Real> state(model.system, workspace, linear_algebra, options);
+
+    CoefficientBlock<Complex<Real>> psi("psi", model.kpoints.count(), model.band_count,
+                                        model.basis.size());
+    VectorBatch<Real> eigenvalues("eigenvalues", model.band_count, model.kpoints.count());
+
+    Result result;
+    std::optional<AllocationCounter> counter;
+    result.last = state.run(psi, eigenvalues, [&](const ScfIteration& iteration) {
+        if (iteration.number == 1) result.first_energy = iteration.energies.total();
+        if (iteration.number == 2) counter.emplace();
+    });
+    if (counter) {
+        result.allocations_after_second_iteration =
+            static_cast<int>(counter->allocations() + counter->deep_copies());
+    }
+
+    const auto density = host_copy(state.density());
+    for (std::size_t i = 0; i < density.extent(0); ++i) result.electrons_in_density += density(i);
+    result.electrons_in_density *= model.density_grid.volume_per_point();
+    const auto host = host_copy(eigenvalues);
+    for (int band = 0; band < 4; ++band) result.lowest_eigenvalues.push_back(host(band, 0));
+    return result;
+}
+
+}  // namespace
+
+TEST_CASE("the self-consistent loop converges", "[scf]") {
+    const Model model;
+    const ScfOptions options;
+    const Result result = ground_state<double>(model, options);
+
+    CAPTURE(result.last.number, result.last.density_change, result.last.energies.total());
+    REQUIRE(result.last.converged);
+    REQUIRE(result.electrons_in_density == Approx(8.0).epsilon(1e-10));
+    // The energy of the bands and their own density is variational: the
+    // converged value lies below that of the first, rough iteration.
+    REQUIRE(result.last.energies.total() < result.first_energy);
+    REQUIRE(result.last.energies.hartree > 0);
+    REQUIRE(result.last.energies.exchange_correlation < 0);
+}
+
+TEST_CASE("the converged energy does not depend on the path taken", "[scf]") {
+    // A different filter and more solver passes change every intermediate
+    // step, but not the self-consistent state.
+    const Model model;
+    ScfOptions other;
+    other.solver.degree = 7;
+    other.solver_passes = 2;
+    other.first_solver_passes = 2;
+
+    const Result reference = ground_state<double>(model);
+    const Result result = ground_state<double>(model, other);
+
+    REQUIRE(result.last.converged);
+    REQUIRE(result.last.energies.total() == Approx(reference.last.energies.total()).epsilon(1e-9));
+    for (int band = 0; band < 4; ++band) {
+        REQUIRE(result.lowest_eigenvalues[band] ==
+                Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
+    }
+}
+
+TEST_CASE("single precision bands give the energy of double to single accuracy", "[scf]") {
+    const Model model;
+
+    const Result in_single = ground_state<float>(model);
+    const Result in_double = ground_state<double>(model);
+
+    REQUIRE(in_single.last.converged);
+    REQUIRE(in_single.last.energies.total() ==
+            Approx(in_double.last.energies.total()).epsilon(1e-5));
+}
+
+TEST_CASE("the loop converges in a long cell with a small gap", "[scf]") {
+    // Three copies of the cell, 25 bohr. Its gap is 0.2 eV, and charge moves easily from one
+    // end to the other. Mixing that treats all wavelengths alike does not converge here.
+    const Model model(3);
+    const Result result = ground_state<double>(model);
+    CAPTURE(result.last.number, result.last.density_change);
+    REQUIRE(result.last.converged);
+    REQUIRE(result.last.number < 40);
+}
+
+/// sum over bands and k-points of weight * <psi| H |psi>, by hand.
+double expectation(const CoefficientBlock<Complex<double>>& psi,
+                   const CoefficientBlock<Complex<double>>& h_psi,
+                   const VectorBatch<double>& weights) {
+    const auto left = host_copy(psi);
+    const auto right = host_copy(h_psi);
+    const auto weight = host_copy(weights);
+    double sum = 0;
+    for (std::size_t k = 0; k < left.extent(0); ++k) {
+        for (std::size_t band = 0; band < left.extent(1); ++band) {
+            for (std::size_t g = 0; g < left.extent(2); ++g) {
+                sum +=
+                    weight(band, k) * (Kokkos::conj(left(k, band, g)) * right(k, band, g)).real();
+            }
+        }
+    }
+    return sum;
+}
+
+TEST_CASE("the parts of the energy agree with a direct calculation", "[scf]") {
+    const Model model;
+    Workspace<double> workspace(model.workspace_shape());
+    LinearAlgebra linear_algebra(model.linear_algebra_shape());
+    GroundState<double> state(model.system, workspace, linear_algebra);
+    CoefficientBlock<Complex<double>> psi("psi", model.kpoints.count(), model.band_count,
+                                          model.basis.size());
+    const VectorBatch<double> eigenvalues("eigenvalues", model.band_count, model.kpoints.count());
+    const ScfIteration last = state.run(psi, eigenvalues);
+    REQUIRE(last.converged);
+
+    // The one-electron energy is that of the bands in the potential of the ions alone.
+    const Vector<double> ion_potential("ion_potential", model.density_grid.point_count());
+    local_pseudopotential(model.density_grid.basis(), model.atoms, model.species, ion_potential);
+    const Hamiltonian<double> ions_only(model.basis, model.projectors, ion_potential, workspace,
+                                        linear_algebra);
+    const CoefficientBlock<Complex<double>> h_psi("h_psi", model.kpoints.count(), model.band_count,
+                                                  model.basis.size());
+    ions_only.apply(psi, h_psi);
+    const VectorBatch<double> weights("weights", model.band_count, model.kpoints.count());
+    fill_lowest_bands(8.0, model.kpoints, weights);
+    REQUIRE(last.energies.one_electron == Approx(expectation(psi, h_psi, weights)).epsilon(1e-11));
+
+    const Vector<double> unused("unused", model.density_grid.point_count());
+    REQUIRE(last.energies.hartree ==
+            Approx(add_hartree(model.density_grid, state.density(), unused)).epsilon(1e-12));
+    REQUIRE(last.energies.ewald == ewald_energy(model.cell, model.atoms, {4.0, 4.0}));
+    REQUIRE(last.energies.total() ==
+            Approx(last.energies.one_electron + last.energies.hartree +
+                   last.energies.exchange_correlation + last.energies.ewald));
+}
+
+TEST_CASE("each ion has the charge of its species", "[scf]") {
+    std::vector<Pseudopotential> species{model_atom(), model_atom()};
+    species[1].valence_charge = 6.0;
+    const Atoms atoms({0, 1, 0}, {{0, 0, 0}, {0.3, 0, 0}, {0.6, 0, 0}});
+    REQUIRE(detail::ion_charges(atoms, species) == std::vector<double>{4.0, 6.0, 4.0});
+}
+
+TEST_CASE("bands that do not match the basis are refused", "[scf]") {
+    const Model model;
+    Workspace<double> workspace(model.workspace_shape());
+    LinearAlgebra linear_algebra(model.linear_algebra_shape());
+    GroundState<double> state(model.system, workspace, linear_algebra);
+    const VectorBatch<double> eigenvalues("eigenvalues", model.band_count, model.kpoints.count());
+    CoefficientBlock<Complex<double>> extra_kpoint("psi", model.kpoints.count() + 1,
+                                                   model.band_count, model.basis.size());
+    REQUIRE_THROWS_AS(state.run(extra_kpoint, eigenvalues), std::invalid_argument);
+    CoefficientBlock<Complex<double>> fewer_bands("psi", model.kpoints.count(),
+                                                  model.band_count - 1, model.basis.size());
+    REQUIRE_THROWS_AS(state.run(fewer_bands, eigenvalues), std::invalid_argument);
+}
+
+TEMPLATE_TEST_CASE("iterations do not allocate or copy", "[scf]", float, double) {
+    const Model model;
+    ScfOptions options;
+    options.max_iterations = 5;
+    options.density_tolerance = 0;
+    const Result result = ground_state<TestType>(model, options);
+
+    REQUIRE(result.last.number == 5);
+    REQUIRE_FALSE(result.last.converged);
+    REQUIRE(result.allocations_after_second_iteration == 0);
+}
+
+}  // namespace amped::ground_state_test

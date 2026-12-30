@@ -12,7 +12,8 @@ on Kokkos and designed for GPUs. It has two goals of equal weight:
 
 ## Status
 
-Under construction. It cannot run a calculation yet. There so far:
+Under construction. It computes the ground state of systems with a gap, from C++: there is
+no input file or program yet. There so far:
 
 - the device layer: arrays, parallel loops, batched FFTs, dense linear algebra, scratch
   memory,
@@ -21,7 +22,8 @@ Under construction. It cannot run a calculation yet. There so far:
   projectors,
 - the Hamiltonian, applied to all bands at all k-points,
 - the Chebyshev eigensolver,
-- the density, and the Hartree and exchange-correlation potentials (LDA and PBE).
+- the density, and the Hartree and exchange-correlation potentials (LDA and PBE),
+- the self-consistent loop with the total energy.
 
 The design and the build order are in [docs/design.md](docs/design.md), timings in
 [docs/performance.md](docs/performance.md).
@@ -72,10 +74,12 @@ sphinx-build -W --keep-going docs build-docs
 | `src/amped/basis/` | Cell, k-points, FFT grid, plane waves, and moving bands to and from the grid |
 | `src/amped/density/` | The density of the bands, the starting density, and the grid they live on |
 | `src/amped/eigensolver/` | Chebyshev-filtered subspace iteration |
+| `src/amped/energy/` | The parts of the total energy, and the Ewald energy of the ions |
 | `src/amped/hamiltonian/` | The Hamiltonian applied to a block of bands |
 | `src/amped/potential/` | The Hartree and exchange-correlation potentials on the grid |
 | `src/amped/pseudopotential/` | The local potential on the grid and the projectors on plane waves |
 | `src/amped/pseudopotential_reader/` | Reader for pseudopotential files (UPF); needs only the C++ standard library |
+| `src/amped/scf/` | The self-consistent loop, density mixing and occupations |
 | `src/amped/xc/` | Exchange-correlation functionals; needs only the C++ standard library |
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |

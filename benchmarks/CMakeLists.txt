@@ -25,6 +25,9 @@ target_link_libraries(chebyshev_benchmark PRIVATE amped_eigensolver)
 add_executable(density_benchmark density.cpp)
 target_link_libraries(density_benchmark PRIVATE amped_density)
 
+add_executable(silicon_scf_benchmark silicon_scf.cpp)
+target_link_libraries(silicon_scf_benchmark PRIVATE amped_ground_state)
+
 # This one calls cuBLAS directly, to watch what it allocates.
 if(AMPED_LINEAR_ALGEBRA_BACKEND STREQUAL "cuda")
   add_executable(emulation_memory_benchmark emulation_memory_cuda.cpp)
