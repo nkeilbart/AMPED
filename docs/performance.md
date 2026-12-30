@@ -256,6 +256,23 @@ applying the Hamiltonian: it applies it to a band about 6,300 times (estimated f
 report), the Chebyshev filter here about 25,000 times. The degree of the filter makes little
 difference: with 8 to 12 the time of the whole run changes by 7 % at most.
 
+## Symmetry
+
+Silicon ground states in double precision, time of the self-consistent loop:
+
+| | All k-points | Reduced by symmetry | Quantum ESPRESSO, reduced |
+|---|---|---|---|
+| 2 atoms, 4 x 4 x 4 | 0.55 s (64) | 0.35 s (8) | 1.4 s |
+| 2 atoms, 8 x 8 x 8 | 3.7 s (512) | 0.46 s (29) | 4.7 s |
+| 8 atoms, 4 x 4 x 4 | 7.6 s (64) | 1.6 s (10) | 4.4 s |
+
+The numbers of k-points are in brackets. AMPED stops at a density change of 1e-7 per electron and
+Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy.
+
+Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves, once per iteration. It
+needs no table: which coefficient an operation moves where is worked out in the loop. Finding the
+operations takes 0.04 s for 1000 atoms.
+
 ## Which grid sizes are fast
 
 FFT time is not proportional to the number of grid points. A sweep over every

@@ -84,3 +84,19 @@ and 25. The extra passes cost more time than they save.
 The energy of the row is -502.5565467 Ry here and -502.5565496 Ry there, on the same FFT grid. The
 difference of 2.9e-6 Ry is that of the Ewald energy, as for the cube. On the grid that AMPED chooses for speed,
 288 instead of 270 points along the row, the energy is higher by 9e-5 Ry.
+
+## Symmetry
+
+Silicon, PBE, 25 Ry, with the k-points reduced by symmetry in both codes
+(`benchmarks/silicon_kpoints.cpp` for the primitive cell). The same FFT grid is used.
+
+| | Operations | k-points | AMPED (Ry) | Quantum ESPRESSO 7.6 (Ry) |
+|---|---|---|---|---|
+| 2 atoms, 4 x 4 x 4 | 48 | 8 of 64 | -15.74870536 | -15.74870539 |
+| 2 atoms, 8 x 8 x 8 | 48 | 29 of 512 | -15.76259336 | -15.76259338 |
+| 8 atoms in a cube, 4 x 4 x 4 | 48 | 10 of 64 | -63.05001553 | -63.05001554 |
+| The same, one atom moved by 0.2 bohr | 4 | 21 of 64 | -63.04389731 | -63.04389732 |
+
+In each case AMPED gives the same energy to 1e-8 Ry with all k-points and no symmetry. Quantum
+ESPRESSO finds the same numbers of k-points. For the cube it uses 24 of the 48 operations,
+because the cell is a multiple of a smaller one.
