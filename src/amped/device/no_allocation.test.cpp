@@ -69,7 +69,7 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
 
         auto rotated_lease = workspace.coefficient_blocks.borrow();
         auto matrix_lease = workspace.band_matrices.borrow();
-        const auto& matrix = matrix_lease.view();
+        const DenseMatrix<S> matrix = matrix_at(matrix_lease.view(), 0);
         for (int k = 0; k < shape.kpoints; ++k) {
             BandBlock<S> bands = bands_at(bands_lease.view(), k);
             BandBlock<S> rotated = bands_at(rotated_lease.view(), k);

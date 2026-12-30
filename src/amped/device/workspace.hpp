@@ -14,6 +14,7 @@
 #include <array>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace amped {
@@ -37,6 +38,20 @@ public:
         Lease& operator=(Lease&&) = delete;
 
         [[nodiscard]] const ViewType& view() const { return pool_->views_[slot_]; }
+
+        /// Trades arrays with the caller: afterwards `other` refers to the memory this
+        /// lease held, and the lease to the memory `other` held.
+        ///
+        /// A routine that computes its result into scratch uses this to hand the result
+        /// over without copying it. Only the two handles change, so any other handle to
+        /// the caller's old array now refers to scratch.
+        void exchange(ViewType& other) const {
+            ViewType& mine = pool_->views_[slot_];
+            if (mine.layout() != other.layout()) {
+                throw std::invalid_argument("Lease::exchange: the arrays differ in shape");
+            }
+            std::swap(mine, other);
+        }
 
     private:
         friend class ScratchPool;
@@ -89,9 +104,9 @@ struct WorkspaceShape {
     int fft_bands = 1;                    ///< bands transformed to the grid at once
     int projectors = 0;                   ///< projectors of all atoms together
 
-    int coefficient_blocks = 3;  ///< wavefunction-sized scratch blocks
+    int coefficient_blocks = 2;  ///< wavefunction-sized scratch blocks
     int grid_blocks = 1;         ///< grid-sized scratch blocks
-    int band_matrices = 2;       ///< bands x bands scratch matrices
+    int band_matrices = 1;       ///< bands x bands scratch matrices, one per k-point
     int projection_batches = 2;  ///< projectors x bands scratch matrices, one per k-point
 };
 
@@ -104,13 +119,13 @@ struct Workspace {
           grid_blocks("amped::scratch::grid", shape.grid_blocks, shape.kpoints, shape.fft_bands,
                       shape.grid[0], shape.grid[1], shape.grid[2]),
           band_matrices("amped::scratch::band_matrix", shape.band_matrices, shape.bands,
-                        shape.bands),
+                        shape.bands, shape.kpoints),
           projection_batches("amped::scratch::projections", shape.projection_batches,
                              shape.projectors, shape.bands, shape.kpoints) {}
 
     ScratchPool<CoefficientBlock<Complex<Real>>> coefficient_blocks;
     ScratchPool<GridBlock<Complex<Real>>> grid_blocks;
-    ScratchPool<DenseMatrix<Complex<Real>>> band_matrices;
+    ScratchPool<DenseMatrixBatch<Complex<Real>>> band_matrices;
     ScratchPool<DenseMatrixBatch<Complex<Real>>> projection_batches;
 };
 

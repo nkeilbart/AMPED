@@ -11,6 +11,7 @@
 #include <concepts>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 namespace amped {
 
@@ -111,6 +112,17 @@ CoefficientBlock<S> flattened(const GridBlock<S>& grid) {
     }
     const auto points = grid.extent(2) * grid.extent(3) * grid.extent(4);
     return CoefficientBlock<S>(grid.data(), grid.extent(0), grid.extent(1), points);
+}
+
+/// A grid block for fewer bands, in the memory of `grid`. Its bands are not those of
+/// `grid`, unless there is one k-point.
+template <typename S>
+GridBlock<S> smaller_grid_block(const GridBlock<S>& grid, int bands) {
+    if (!grid.span_is_contiguous() || std::cmp_greater(bands, grid.extent(1))) {
+        throw std::invalid_argument("smaller_grid_block: the grid block has no room for it");
+    }
+    return GridBlock<S>(grid.data(), grid.extent(0), bands, grid.extent(2), grid.extent(3),
+                        grid.extent(4));
 }
 
 /// The bands of one k-point.

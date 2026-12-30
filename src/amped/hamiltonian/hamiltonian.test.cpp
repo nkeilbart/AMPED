@@ -2,6 +2,7 @@
 #include "amped/hamiltonian/hamiltonian.hpp"
 
 #include "amped/device/allocation_counter.hpp"
+#include "amped/hamiltonian/testing.hpp"
 #include "amped/pseudopotential/testing.hpp"
 #include "amped/testing/helpers.hpp"
 
@@ -22,63 +23,16 @@ namespace {
 
 constexpr int band_count = 5;
 
-/// Three atoms of two species in a skewed cell, with two k-points whose plane
-/// wave sets differ in size.
-///   species 0: projectors with l = 0, 1, 0 (the two with l = 0 are coupled)
-///   species 1: one projector with l = 2
-struct System {
-    static constexpr double cutoff = 10.0;
+using System = testing::ModelSystem;
+using testing::potential_by_plane;
 
-    Cell cell{{{{7.0, 0.4, -0.3}, {0.6, 6.5, 0.5}, {-0.2, 0.7, 8.0}}}};
-    KPoints kpoints = monkhorst_pack({2, 1, 1}, {0, 0, 1});
-    PlaneWaveBasis basis{cell, fft_grid_for(cell, 4 * cutoff), kpoints, cutoff};
-    Atoms atoms{{0, 1, 0}, {{0.1, 0.2, 0.3}, {0.6, 0.55, 0.8}, {0.9, 0.05, 0.45}}};
-    NonlocalProjectors projectors{basis, atoms, species()};
-
-    static std::vector<Pseudopotential> species() {
-        Pseudopotential first = testing::empty_pseudopotential(10.0, 2001);
-        testing::add_gaussian_projector(first, 0, 0.7);
-        testing::add_gaussian_projector(first, 1, 0.7);
-        testing::add_gaussian_projector(first, 0, 0.9);
-        first.coupling = {2.0, 0.0,  0.3,  //
-                          0.0, -1.0, 0.0,  //
-                          0.3, 0.0,  0.5};
-
-        Pseudopotential second = testing::empty_pseudopotential(10.0, 2001);
-        testing::add_gaussian_projector(second, 2, 0.7);
-        second.coupling = {4.0};
-        return {first, second};
-    }
-};
-
-/// The scratch for applying a Hamiltonian of `system`, with room for
-/// `fft_bands` bands on the grid at once.
 WorkspaceShape shape_for(const System& system, int fft_bands) {
-    WorkspaceShape shape;
-    shape.kpoints = system.kpoints.count();
-    shape.bands = band_count;
-    shape.coefficients = system.basis.size();
-    shape.grid = system.basis.grid();
-    shape.fft_bands = fft_bands;
-    shape.projectors = system.projectors.count();
-    return shape;
+    return testing::shape_for(system, band_count, fft_bands);
 }
 
-/// A block of bands with different values everywhere and zeros at padding.
 template <typename Real>
 CoefficientBlock<Complex<Real>> sample_bands(const System& system, int seed) {
-    CoefficientBlock<Complex<Real>> block("bands", system.kpoints.count(), band_count,
-                                          system.basis.size());
-    for (int k = 0; k < system.kpoints.count(); ++k) {
-        testing::fill_with_samples(bands_at(block, k), seed + k);
-    }
-    const auto& grid_index = system.basis.grid_index();
-    for_each(
-        "clear_padding", extents(block.extent(0), block.extent(1), block.extent(2)),
-        AMPED_KERNEL(int k, int band, int g) {
-            if (grid_index(k, g) == PlaneWaveBasis::padding) block(k, band, g) = Complex<Real>(0);
-        });
-    return block;
+    return testing::sample_bands<Real>(system, band_count, seed);
 }
 
 /// A block to write H psi to. It starts with values everywhere, padding included, so that
@@ -89,24 +43,6 @@ CoefficientBlock<Complex<Real>> used_block_like(const CoefficientBlock<Complex<R
                                           psi.extent(2));
     fill("use_block", block, Complex<Real>(3, -7));
     return block;
-}
-
-/// A potential on the grid of `system` with value(i) at every point whose index along
-/// `axis` is i.
-template <typename Value>
-Vector<double> potential_by_plane(const System& system, const Value& value, int axis = 0) {
-    const GridShape& grid = system.basis.grid();
-    std::vector<double> values;
-    for (int x = 0; x < grid[0]; ++x) {
-        for (int y = 0; y < grid[1]; ++y) {
-            for (int z = 0; z < grid[2]; ++z) {
-                values.push_back(value(std::array<int, 3>{x, y, z}[axis]));
-            }
-        }
-    }
-    Vector<double> potential("potential", values.size());
-    copy_from_host(values, potential);
-    return potential;
 }
 
 template <typename Real>
@@ -385,6 +321,34 @@ TEMPLATE_TEST_CASE("the Hamiltonian is Hermitian", "[hamiltonian]", float, doubl
         }
         REQUIRE(largest_error < agreement<Real>() * largest_value);
     }
+}
+
+TEMPLATE_TEST_CASE("a block of one band gives the same as that band in a larger block",
+                   "[hamiltonian]", float, double) {
+    using Real = TestType;
+    using S = Complex<Real>;
+    // One band goes through its own, smaller transform.
+    const System system;
+    const Vector<double> potential =
+        potential_by_plane(system, [](int x) { return 0.1 * (x % 3) - 0.2; });
+    Workspace<Real> workspace(shape_for(system, 3));
+    LinearAlgebra linear_algebra(band_count);
+    const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, potential, workspace,
+                                        linear_algebra);
+    const auto psi = sample_bands<Real>(system, 13);
+    const auto h_psi = used_block_like<Real>(psi);
+    hamiltonian.apply(psi, h_psi);
+
+    const CoefficientBlock<S> one_band("one_band", psi.extent(0), 1, psi.extent(2));
+    for_each(
+        "copy_first_band", extents(psi.extent(0), psi.extent(2)),
+        AMPED_KERNEL(int k, int g) { one_band(k, 0, g) = psi(k, 0, g); });
+    const auto h_one_band = used_block_like<Real>(one_band);
+    hamiltonian.apply(one_band, h_one_band);
+
+    const auto expected = host_copy(h_psi);
+    require_block_equals(host_copy(h_one_band),
+                         [&](int k, int band, int g) { return expected(k, band, g); });
 }
 
 TEMPLATE_TEST_CASE("the result does not depend on how many bands go on the grid at once",

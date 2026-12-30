@@ -60,6 +60,25 @@ TEST_CASE("a workspace sizes its pools from the shape", "[device][workspace]") {
     auto matrix = workspace.band_matrices.borrow();
     REQUIRE(matrix.view().extent(0) == 6);
     REQUIRE(matrix.view().extent(1) == 6);
+    REQUIRE(matrix.view().extent(2) == 2);
+}
+
+TEST_CASE("a lease trades its array with the caller's", "[device][workspace]") {
+    ScratchPool<Vector<double>> pool("scratch", 1, 4);
+    Vector<double> mine("mine", 4);
+    const double* const my_memory = mine.data();
+    const double* scratch_memory = nullptr;
+    {
+        const auto lease = pool.borrow();
+        scratch_memory = lease.view().data();
+        lease.exchange(mine);
+        REQUIRE(lease.view().data() == my_memory);
+
+        Vector<double> longer("longer", 5);
+        REQUIRE_THROWS_AS(lease.exchange(longer), std::invalid_argument);
+    }
+    REQUIRE(mine.data() == scratch_memory);
+    REQUIRE(pool.borrow().view().data() == my_memory);
 }
 
 }  // namespace amped::workspace_test

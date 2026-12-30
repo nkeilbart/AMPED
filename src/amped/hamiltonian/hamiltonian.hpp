@@ -45,12 +45,20 @@ public:
           workspace_(workspace),
           linear_algebra_(linear_algebra),
           precision_(precision),
-          fft_(planned_for_grid_scratch(workspace)) {}
+          fft_(planned_for_grid_scratch(workspace)),
+          one_band_fft_(planned_for_one_band(workspace)) {}
 
     /// h_psi = H psi for every band at every k-point. `h_psi` must not alias `psi`.
     void apply(const Block& psi, const Block& h_psi) const {
         const auto grid = workspace_.grid_blocks.borrow();
-        apply_kinetic_and_local(basis_, fft_, local_potential_, psi, grid.view(), h_psi);
+        if (psi.extent(1) == 1) {
+            // Finding the top of the spectrum needs H for one band. Transforming the whole
+            // grid block for it would cost as much as for all the bands it holds.
+            apply_kinetic_and_local(basis_, one_band_fft_, local_potential_, psi,
+                                    smaller_grid_block(grid.view(), 1), h_psi);
+        } else {
+            apply_kinetic_and_local(basis_, fft_, local_potential_, psi, grid.view(), h_psi);
+        }
 
         const auto projections = workspace_.projection_batches.borrow();
         const auto coupled = workspace_.projection_batches.borrow();
@@ -67,6 +75,11 @@ private:
                                 BatchedFft<Real>::fastest_transforms_per_call(grid.view()));
     }
 
+    static BatchedFft<Real> planned_for_one_band(Workspace<Real>& workspace) {
+        const auto grid = workspace.grid_blocks.borrow();
+        return BatchedFft<Real>(smaller_grid_block(grid.view(), 1));
+    }
+
     const PlaneWaveBasis& basis_;
     NonlocalTerm<Real> nonlocal_;
     Vector<double> local_potential_;
@@ -74,6 +87,7 @@ private:
     LinearAlgebra& linear_algebra_;
     ProductPrecision precision_;
     BatchedFft<Real> fft_;
+    BatchedFft<Real> one_band_fft_;
 };
 
 }  // namespace amped
