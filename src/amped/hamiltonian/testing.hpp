@@ -4,6 +4,7 @@
 #pragma once
 
 #include "amped/basis/plane_waves.hpp"
+#include "amped/basis/transfer.hpp"
 #include "amped/device/parallel.hpp"
 #include "amped/device/workspace.hpp"
 #include "amped/pseudopotential/projectors.hpp"
@@ -65,12 +66,7 @@ CoefficientBlock<Complex<Real>> sample_bands(const ModelSystem& system, int band
     for (int k = 0; k < system.kpoints.count(); ++k) {
         fill_with_samples(bands_at(block, k), seed + k);
     }
-    const auto& grid_index = system.basis.grid_index();
-    for_each(
-        "clear_padding", extents(block.extent(0), block.extent(1), block.extent(2)),
-        AMPED_KERNEL(int k, int band, int g) {
-            if (grid_index(k, g) == PlaneWaveBasis::padding) block(k, band, g) = Complex<Real>(0);
-        });
+    clear_padding(system.basis, block);
     return block;
 }
 

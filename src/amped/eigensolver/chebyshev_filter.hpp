@@ -54,24 +54,24 @@ void chebyshev_filter(const Hamiltonian<Real>& hamiltonian, const FilterInterval
     const double sigma_first = half_width / (interval.lowest - centre);
 
     const auto scratch = workspace.coefficient_blocks.borrow();
-    const auto h_times_newer = workspace.coefficient_blocks.borrow();
-    const auto& h_newer = h_times_newer.view();
+    const auto h_scratch = workspace.coefficient_blocks.borrow();
+    const auto& h_latest = h_scratch.view();
 
     // `older` and `newer` are the last two members of the recurrence. They
     // alternate between the memory of psi and of the scratch block.
     CoefficientBlock<Complex<Real>> older = psi;
     CoefficientBlock<Complex<Real>> newer = scratch.view();
 
-    hamiltonian.apply(older, h_newer);
-    combine(sigma_first / half_width, h_newer, -sigma_first * centre / half_width, older, newer);
+    hamiltonian.apply(older, h_latest);
+    combine(sigma_first / half_width, h_latest, -sigma_first * centre / half_width, older, newer);
 
     double sigma = sigma_first;
     for (int i = 2; i <= degree; ++i) {
         const double sigma_next = 1 / (2 / sigma_first - sigma);
         const double factor = 2 * sigma_next / half_width;
-        hamiltonian.apply(newer, h_newer);
+        hamiltonian.apply(newer, h_latest);
         // The new member overwrites the older one, which is not needed again.
-        combine(factor, h_newer, -factor * centre, newer, -sigma * sigma_next, older, older);
+        combine(factor, h_latest, -factor * centre, newer, -sigma * sigma_next, older, older);
         std::swap(older, newer);
         sigma = sigma_next;
     }

@@ -6,9 +6,11 @@
 
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace amped::chebyshev_solver_test {
@@ -44,6 +46,14 @@ void lift_padding(const DenseMatrix<Complex<double>>& matrix, int count) {
         "lift_padding", extents(matrix.extent(0)), AMPED_KERNEL(int g) {
             if (g >= count) matrix(g, g) = Complex<double>(1e4);
         });
+}
+
+/// Fills a batch of vectors from host values, one list per k-point.
+void copy_columns(const std::vector<std::vector<double>>& columns,
+                  const VectorBatch<double>& batch) {
+    for (std::size_t k = 0; k < columns.size(); ++k) {
+        copy_from_host(columns[k], vector_at(batch, static_cast<int>(k)));
+    }
 }
 
 /// Every eigenvalue of the Hamiltonian at each k-point, in ascending order,
@@ -119,20 +129,139 @@ TEMPLATE_TEST_CASE("the spectrum bound lies above the largest eigenvalue", "[eig
                    double) {
     using Real = TestType;
     const System system;
-    Setup<Real> setup{system};
+    Setup<Real> setup{.system = system};
     double largest = 0;
     for (const auto& values : dense_eigenvalues(system, setup.potential)) {
         largest = std::max(largest, values.back());
     }
 
-    SpectrumBound<Real> bound(system.kpoints.count(), system.basis.size());
-    for (const int steps : {1, 4, 10}) {
-        const double upper = bound.upper_bound(setup.hamiltonian, steps);
+    for (const int steps : {1, 4, 6, 10}) {
+        const double upper = spectrum_upper_bound(setup.hamiltonian, steps, setup.workspace);
         CAPTURE(steps, upper, largest);
         REQUIRE(upper >= largest);
         // Safe, but not so loose that the filter would lose its strength.
-        REQUIRE(upper < 3 * largest);
+        REQUIRE(upper < 1.4 * largest);
     }
+}
+
+/// The Chebyshev polynomial of the first kind, T_n(x), for any x.
+double chebyshev_polynomial(int n, double x) {
+    if (std::abs(x) <= 1) return std::cos(n * std::acos(x));
+    const double value = std::cosh(n * std::acosh(std::abs(x)));
+    return x < 0 && n % 2 == 1 ? -value : value;
+}
+
+TEST_CASE("the filter multiplies each eigenvector by the scaled Chebyshev polynomial",
+          "[eigensolver]") {
+    const System system;
+    Setup<double> setup{.system = system};
+    ChebyshevSolver<double> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra);
+    solver.prepare(setup.psi, setup.eigenvalues);
+    for (int iteration = 0; iteration < 40; ++iteration) {
+        solver.iterate(setup.psi, setup.eigenvalues);
+    }
+    const auto energy = host_copy(setup.eigenvalues);
+    const auto before = host_copy(setup.psi);
+
+    // The damped interval covers some of the bands, so that both sides are seen. At an odd
+    // degree the result ends in the memory of the scratch block.
+    const int degree = GENERATE(1, 2, 3, 7, 10);
+    const FilterInterval interval{.damped_from = (energy(3, 0) + energy(4, 0)) / 2,
+                                  .damped_to = 12.0,
+                                  .lowest = energy(0, 0) - 0.1};
+    chebyshev_filter(setup.hamiltonian, interval, degree, setup.workspace, setup.psi);
+
+    const auto after = host_copy(setup.psi);
+    const double half_width = (interval.damped_to - interval.damped_from) / 2;
+    const double centre = (interval.damped_to + interval.damped_from) / 2;
+    const auto polynomial = [&](double e) {
+        return chebyshev_polynomial(degree, (e - centre) / half_width) /
+               chebyshev_polynomial(degree, (interval.lowest - centre) / half_width);
+    };
+    for (int k = 0; k < system.kpoints.count(); ++k) {
+        for (int band = 0; band < compared_bands; ++band) {
+            Complex<double> projection(0);
+            for (int g = 0; g < system.basis.size(); ++g) {
+                projection += Kokkos::conj(before(k, band, g)) * after(k, band, g);
+            }
+            CAPTURE(degree, k, band, energy(band, k));
+            REQUIRE(std::abs(projection.real() - polynomial(energy(band, k))) < 1e-10);
+            REQUIRE(std::abs(projection.imag()) < 1e-10);
+        }
+    }
+}
+
+TEST_CASE("the residual is the distance of the bands from eigenvectors", "[eigensolver]") {
+    const System system;
+    Setup<double> setup{.system = system};
+    ChebyshevSolver<double> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra);
+    const double residual = solver.prepare(setup.psi, setup.eigenvalues);
+
+    const CoefficientBlock<Complex<double>> h_psi("h_psi", setup.psi.extent(0), setup.psi.extent(1),
+                                                  setup.psi.extent(2));
+    setup.hamiltonian.apply(setup.psi, h_psi);
+    const auto psi = host_copy(setup.psi);
+    const auto h = host_copy(h_psi);
+    const auto energy = host_copy(setup.eigenvalues);
+    double sum = 0;
+    for (int k = 0; k < system.kpoints.count(); ++k) {
+        for (int band = 0; band < band_count; ++band) {
+            for (int g = 0; g < system.basis.size(); ++g) {
+                const double r = Kokkos::abs(h(k, band, g) - energy(band, k) * psi(k, band, g));
+                sum += r * r;
+            }
+        }
+    }
+    const double expected = std::sqrt(sum / (system.kpoints.count() * band_count));
+    REQUIRE(std::abs(residual - expected) < 1e-10 * expected);
+}
+
+TEST_CASE("the range of eigenvalues covers all bands and k-points", "[eigensolver]") {
+    const VectorBatch<double> eigenvalues("eigenvalues", 2, 3);
+    copy_columns({{0.5, 0.7}, {-0.3, 0.1}, {0.2, 0.9}}, eigenvalues);
+    const auto [smallest, largest] = detail::range_of(eigenvalues);
+    REQUIRE(smallest == -0.3);
+    REQUIRE(largest == 0.9);
+}
+
+TEMPLATE_TEST_CASE("bands can start from noise, padding included", "[eigensolver]", float, double) {
+    using Real = TestType;
+    // The two k-points have different numbers of plane waves. Noise left in the padding
+    // would turn up as eigenvalues of zero.
+    const System system;
+    REQUIRE(system.basis.counts()[0] != system.basis.counts()[1]);
+    Setup<Real> setup{.system = system};
+    fill_with_noise(setup.psi);
+    ChebyshevSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra);
+    solver.prepare(setup.psi, setup.eigenvalues);
+    for (int iteration = 0; iteration < 40; ++iteration) {
+        solver.iterate(setup.psi, setup.eigenvalues);
+    }
+
+    const auto reference = dense_eigenvalues(system, setup.potential);
+    const auto eigenvalues = host_copy(setup.eigenvalues);
+    const double tolerance = std::same_as<Real, float> ? 5e-4 : 1e-8;
+    for (int k = 0; k < system.kpoints.count(); ++k) {
+        for (int band = 0; band < compared_bands; ++band) {
+            CAPTURE(k, band, eigenvalues(band, k), reference[k][band]);
+            REQUIRE(std::abs(eigenvalues(band, k) - reference[k][band]) < tolerance);
+        }
+    }
+}
+
+TEST_CASE("bands that the solver cannot work on are refused", "[eigensolver]") {
+    const System system;
+    Setup<double> setup{.system = system};
+    ChebyshevSolver<double> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra);
+    {
+        // The other handle would be left with scratch memory.
+        const CoefficientBlock<Complex<double>> second_handle = setup.psi;
+        REQUIRE_THROWS_AS(solver.prepare(setup.psi, setup.eigenvalues), std::invalid_argument);
+        REQUIRE(second_handle.data() == setup.psi.data());
+    }
+    CoefficientBlock<Complex<double>> one_band("one_band", system.kpoints.count(), 1,
+                                               system.basis.size());
+    REQUIRE_THROWS_AS(solver.prepare(one_band, setup.eigenvalues), std::invalid_argument);
 }
 
 TEMPLATE_TEST_CASE("both ways of orthonormalizing give orthonormal bands", "[eigensolver]", float,
@@ -142,7 +271,7 @@ TEMPLATE_TEST_CASE("both ways of orthonormalizing give orthonormal bands", "[eig
     const Real tolerance = std::same_as<Real, float> ? Real(2e-3) : Real(1e-9);
 
     for (const auto method : {OrthonormalizeBy::triangular_solve, OrthonormalizeBy::product}) {
-        Setup<Real> setup{system};
+        Setup<Real> setup{.system = system};
         orthonormalize(setup.linear_algebra, setup.workspace, method, ProductPrecision::native,
                        setup.psi);
         REQUIRE(deviation_from_orthonormal(setup.linear_algebra, setup.psi) < tolerance);
@@ -157,7 +286,7 @@ TEMPLATE_TEST_CASE("the eigenvalues agree with diagonalizing the full matrix", "
 
     // An even and an odd degree: the result ends in different memory.
     for (const int degree : {10, 7}) {
-        Setup<Real> setup{system};
+        Setup<Real> setup{.system = system};
         const auto reference = dense_eigenvalues(system, setup.potential);
         ChebyshevSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
                                      ChebyshevOptions{.degree = degree});
@@ -185,7 +314,7 @@ TEMPLATE_TEST_CASE("the residual falls from one iteration to the next", "[eigens
                    double) {
     using Real = TestType;
     const System system;
-    Setup<Real> setup{system};
+    Setup<Real> setup{.system = system};
     ChebyshevSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra);
 
     double residual = solver.prepare(setup.psi, setup.eigenvalues);
@@ -200,7 +329,7 @@ TEMPLATE_TEST_CASE("the residual falls from one iteration to the next", "[eigens
 TEMPLATE_TEST_CASE("an iteration does not allocate or copy", "[eigensolver]", float, double) {
     using Real = TestType;
     const System system;
-    Setup<Real> setup{system};
+    Setup<Real> setup{.system = system};
     ChebyshevSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra);
     solver.prepare(setup.psi, setup.eigenvalues);
 

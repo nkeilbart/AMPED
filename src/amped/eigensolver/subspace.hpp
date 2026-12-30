@@ -87,12 +87,13 @@ double rayleigh_ritz(const Hamiltonian<Real>& hamiltonian, LinearAlgebra& linear
     // Rotate the bands into scratch and trade handles. The scratch block then
     // holds the old bands, which are no longer needed, and takes the rotated
     // H psi: that saves applying H again for the residual.
-    const auto rotated = workspace.coefficient_blocks.borrow();
-    linear_algebra.rotate_each<S>(psi, rotations, rotated.view(), precision);
-    rotated.exchange(psi);
-    linear_algebra.rotate_each<S>(h_psi, rotations, rotated.view(), precision);
+    const auto spare = workspace.coefficient_blocks.borrow();
+    linear_algebra.rotate_each<S>(psi, rotations, spare.view(), precision);
+    spare.exchange(psi);
+    const auto& rotated_h_psi = spare.view();
+    linear_algebra.rotate_each<S>(h_psi, rotations, rotated_h_psi, precision);
     const auto band_count = static_cast<double>(psi.extent(0) * psi.extent(1));
-    return std::sqrt(squared_residual(rotated.view(), psi, eigenvalues) / band_count);
+    return std::sqrt(squared_residual(rotated_h_psi, psi, eigenvalues) / band_count);
 }
 
 }  // namespace amped

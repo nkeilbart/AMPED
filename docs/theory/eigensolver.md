@@ -39,7 +39,8 @@ Code: [`eigensolver/chebyshev_filter.hpp`](https://github.com/nkeilbart/AMPED/bl
 The interval has to reach above the highest eigenvalue. If it does not, the filter
 amplifies the highest states and the iteration diverges. A few Lanczos steps on a single
 band give a bound (Zhou and Li, 2011): the largest row sum of the small matrix that they
-build, plus the norm of what is left over.
+build, counting the norm of what is left over in its last row, plus that norm once more.
+The result is about 30 % too high, which costs some strength of the filter.
 
 Code: [`eigensolver/spectrum_bound.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/spectrum_bound.hpp).
 

@@ -105,6 +105,7 @@ struct WorkspaceShape {
     int projectors = 0;                   ///< projectors of all atoms together
 
     int coefficient_blocks = 2;  ///< wavefunction-sized scratch blocks
+    int one_band_blocks = 3;     ///< scratch blocks for one band per k-point
     int grid_blocks = 1;         ///< grid-sized scratch blocks
     int band_matrices = 1;       ///< bands x bands scratch matrices, one per k-point
     int projection_batches = 2;  ///< projectors x bands scratch matrices, one per k-point
@@ -116,6 +117,8 @@ struct Workspace {
     explicit Workspace(const WorkspaceShape& shape)
         : coefficient_blocks("amped::scratch::coefficients", shape.coefficient_blocks,
                              shape.kpoints, shape.bands, shape.coefficients),
+          one_band_blocks("amped::scratch::one_band", shape.one_band_blocks, shape.kpoints, 1,
+                          shape.coefficients),
           grid_blocks("amped::scratch::grid", shape.grid_blocks, shape.kpoints, shape.fft_bands,
                       shape.grid[0], shape.grid[1], shape.grid[2]),
           band_matrices("amped::scratch::band_matrix", shape.band_matrices, shape.bands,
@@ -124,6 +127,7 @@ struct Workspace {
                              shape.projectors, shape.bands, shape.kpoints) {}
 
     ScratchPool<CoefficientBlock<Complex<Real>>> coefficient_blocks;
+    ScratchPool<CoefficientBlock<Complex<Real>>> one_band_blocks;
     ScratchPool<GridBlock<Complex<Real>>> grid_blocks;
     ScratchPool<DenseMatrixBatch<Complex<Real>>> band_matrices;
     ScratchPool<DenseMatrixBatch<Complex<Real>>> projection_batches;

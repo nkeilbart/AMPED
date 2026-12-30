@@ -66,6 +66,8 @@ public:
                          h_psi);
     }
 
+    [[nodiscard]] const PlaneWaveBasis& basis() const { return basis_; }
+
 private:
     /// Plans the transforms for the workspace's grid scratch, handing it to the
     /// FFT library in pieces of the size that is fastest on this machine.

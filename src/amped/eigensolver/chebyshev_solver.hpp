@@ -33,6 +33,10 @@ namespace amped {
 
 struct ChebyshevOptions {
     /// Degree of the filter polynomial: applications of H per band and iteration.
+    ///
+    /// In single precision keep it at 20 or below. A higher degree can make the filtered
+    /// bands so nearly dependent that they cannot be orthonormalized; at 30 that has
+    /// been seen to end in an exception.
     int degree = 10;
 
     /// Lanczos steps for the upper bound of the spectrum. A handful suffices,
@@ -81,14 +85,14 @@ public:
           workspace_(workspace),
           linear_algebra_(linear_algebra),
           options_(options),
-          precision_(precision),
-          spectrum_bound_(one_band_per_kpoint(workspace)) {}
+          precision_(precision) {}
 
-    /// Turns any linearly independent starting bands, zero at padding entries, into
-    /// orthonormal ones
+    /// Turns any linearly independent starting bands into orthonormal ones
     /// with eigenvalues, as iterate() needs them. Returns the residual, as
-    /// iterate() does.
+    /// iterate() does. Padding entries need not be zero; they are set to zero here.
     double prepare(Block& psi, const Eigenvalues& eigenvalues) {
+        require_usable(psi);
+        clear_padding(hamiltonian_.basis(), psi);
         orthonormalize(linear_algebra_, workspace_, method_for(psi), precision_, psi);
         return rayleigh_ritz(hamiltonian_, linear_algebra_, workspace_, precision_, psi,
                              eigenvalues);
@@ -104,6 +108,7 @@ public:
     /// Returns the root-mean-square residual per band in hartree (see
     /// rayleigh_ritz).
     double iterate(Block& psi, const Eigenvalues& eigenvalues) {
+        require_usable(psi);
         if (!upper_bound_known_) refresh_upper_bound();
         const auto [smallest, largest] = detail::range_of(eigenvalues);
         const FilterInterval interval{
@@ -121,7 +126,7 @@ public:
     /// potential of the Hamiltonian has changed; the first iterate() calls it
     /// by itself.
     void refresh_upper_bound() {
-        upper_bound_ = spectrum_bound_.upper_bound(hamiltonian_, options_.lanczos_steps);
+        upper_bound_ = spectrum_upper_bound(hamiltonian_, options_.lanczos_steps, workspace_);
         upper_bound_known_ = true;
     }
 
@@ -129,10 +134,16 @@ public:
     [[nodiscard]] double upper_bound() const { return upper_bound_; }
 
 private:
-    static SpectrumBound<Real> one_band_per_kpoint(Workspace<Real>& workspace) {
-        const auto block = workspace.coefficient_blocks.borrow();
-        return SpectrumBound<Real>(static_cast<int>(block.view().extent(0)),
-                                   static_cast<int>(block.view().extent(2)));
+    /// Throws if `psi` cannot be worked on. Its memory is traded with scratch, so another
+    /// handle to it, or an array it is a part of, would be left with scratch.
+    static void require_usable(const Block& psi) {
+        if (psi.extent(1) < 2) {
+            throw std::invalid_argument("ChebyshevSolver: needs at least two bands");
+        }
+        if (psi.use_count() != 1) {
+            throw std::invalid_argument(
+                "ChebyshevSolver: psi must be the only handle to its bands");
+        }
     }
 
     [[nodiscard]] OrthonormalizeBy method_for(const Block& psi) const {
@@ -148,7 +159,6 @@ private:
     LinearAlgebra& linear_algebra_;
     ChebyshevOptions options_;
     ProductPrecision precision_;
-    SpectrumBound<Real> spectrum_bound_;
     double upper_bound_ = 0;
     bool upper_bound_known_ = false;
 };
