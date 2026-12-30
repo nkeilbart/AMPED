@@ -50,6 +50,17 @@ void check_transfer(const PlaneWaveBasis& basis, const CoefficientBlock<S>& coef
 
 }  // namespace detail
 
+/// Sets the padding entries of a coefficient block to zero.
+template <RealScalar Real>
+void clear_padding(const PlaneWaveBasis& basis, const CoefficientBlock<Complex<Real>>& block) {
+    const auto& grid_index = basis.grid_index();
+    for_each(
+        "clear_padding", extents(block.extent(0), block.extent(1), block.extent(2)),
+        AMPED_KERNEL(int k, int band, int g) {
+            if (grid_index(k, g) == PlaneWaveBasis::padding) block(k, band, g) = Complex<Real>(0);
+        });
+}
+
 /// Places the coefficients of `bands` on the reciprocal-space grid. Grid points
 /// that carry no plane wave are set to zero. Bands of the grid block beyond
 /// `bands.count` are not touched.

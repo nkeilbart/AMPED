@@ -7,82 +7,25 @@
 //
 // The time is given for the whole application and for its two parts, with
 // different numbers of bands on the grid at once.
-//
-// Needs the silicon pseudopotential of the SG15 set: set AMPED_PSEUDO_DIR to
-// the directory that holds Si_ONCV_PBE-1.1.upf.
+// The system is described in silicon.hpp.
 #include "amped/hamiltonian/hamiltonian.hpp"
-#include "amped/pseudopotential/local_potential.hpp"
-#include "amped/pseudopotential_reader/upf.hpp"
+#include "silicon.hpp"
 #include "timing.hpp"
 
-#include <array>
 #include <cstdio>
-#include <cstdlib>
-#include <string>
-#include <vector>
 
 using namespace amped;
+using amped::benchmark::fill_bands;
 using amped::benchmark::time_ms;
+using System = amped::benchmark::Silicon;
 
 namespace {
 
-constexpr double edge = 20.4;    // bohr
-constexpr double cutoff = 12.5;  // hartree
 constexpr int band_count = 128;
-constexpr GridShape grid = {72, 72, 72};
+constexpr GridShape grid = amped::benchmark::silicon_grid;
 
 /// Device memory reserved for emulated products (benchmarks/emulation_memory_cuda.cpp).
 constexpr std::size_t emulation_workspace_bytes = std::size_t(5) << 30;
-
-/// 2 x 2 x 2 conventional cells of the diamond structure: 64 atoms.
-Atoms silicon_atoms() {
-    const std::array<Vector3, 8> conventional = {{{0, 0, 0},
-                                                  {0, 0.5, 0.5},
-                                                  {0.5, 0, 0.5},
-                                                  {0.5, 0.5, 0},
-                                                  {0.25, 0.25, 0.25},
-                                                  {0.25, 0.75, 0.75},
-                                                  {0.75, 0.25, 0.75},
-                                                  {0.75, 0.75, 0.25}}};
-    std::vector<Vector3> fractional;
-    for (int x = 0; x < 2; ++x) {
-        for (int y = 0; y < 2; ++y) {
-            for (int z = 0; z < 2; ++z) {
-                for (const Vector3& site : conventional) {
-                    fractional.push_back({(site[0] + x) / 2, (site[1] + y) / 2, (site[2] + z) / 2});
-                }
-            }
-        }
-    }
-    return {std::vector<int>(fractional.size(), 0), fractional};
-}
-
-/// Everything about the system that does not depend on the precision.
-struct System {
-    Cell cell{{{{edge, 0, 0}, {0, edge, 0}, {0, 0, edge}}}};
-    PlaneWaveBasis basis{cell, grid, gamma_point(), cutoff};
-    Atoms atoms = silicon_atoms();
-    std::vector<Pseudopotential> species;
-    NonlocalProjectors projectors;
-    Vector<double> potential{"potential", static_cast<std::size_t>(grid[0]) * grid[1] * grid[2]};
-
-    explicit System(const std::string& pseudopotential_file)
-        : species{read_upf(pseudopotential_file)}, projectors(basis, atoms, species) {
-        const PlaneWaveBasis density_basis(cell, grid, gamma_point(), 4 * cutoff);
-        local_pseudopotential(density_basis, atoms, species, potential);
-    }
-};
-
-/// Bands with different values everywhere. They need not be orthonormal.
-template <RealScalar Real>
-void fill_bands(const CoefficientBlock<Complex<Real>>& bands) {
-    for_each(
-        "fill_bands", extents(bands.extent(0), bands.extent(1), bands.extent(2)),
-        AMPED_KERNEL(int k, int band, int g) {
-            const Real phase = Real(0.37) * Real(band + 1) * Real(g % 1009) + Real(k);
-            bands(k, band, g) = Complex<Real>(Kokkos::cos(phase), Kokkos::sin(phase));
-        });
-}
 
 template <RealScalar Real>
 void run(const System& system, int fft_bands, ProductPrecision precision) {
@@ -138,12 +81,9 @@ void run(const System& system, int fft_bands, ProductPrecision precision) {
 
 int main(int argc, char* argv[]) {
     Kokkos::ScopeGuard kokkos(argc, argv);
-    const char* directory = std::getenv("AMPED_PSEUDO_DIR");
-    if (directory == nullptr) {
-        std::printf("set AMPED_PSEUDO_DIR to the directory holding Si_ONCV_PBE-1.1.upf\n");
-        return 1;
-    }
-    const System system(std::string(directory) + "/Si_ONCV_PBE-1.1.upf");
+    const auto file = amped::benchmark::silicon_pseudopotential_file();
+    if (!file) return 1;
+    const System system(*file);
     std::printf("execution space: %s, %d atoms, %d plane waves, %d projectors, %d bands\n",
                 ExecutionSpace::name(), system.atoms.count(), system.basis.size(),
                 system.projectors.count(), band_count);

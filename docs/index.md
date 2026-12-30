@@ -9,7 +9,7 @@ with it. The source is on [GitHub](https://github.com/nkeilbart/AMPED).
 - **Using AMPED:** [building](building.md)
 - **Theory:** [plane waves](theory/plane_waves.md),
   [pseudopotentials](theory/pseudopotentials.md),
-  [the Hamiltonian](theory/hamiltonian.md)
+  [the Hamiltonian](theory/hamiltonian.md), [the eigensolver](theory/eigensolver.md)
 - **Evidence:** [comparisons with other codes](validation.md),
   [measured performance](performance.md)
 - **Development:** [design](design.md)
@@ -28,6 +28,7 @@ building
 theory/plane_waves
 theory/pseudopotentials
 theory/hamiltonian
+theory/eigensolver
 ```
 
 ```{toctree}
