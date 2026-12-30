@@ -4,6 +4,10 @@
 // functional (the system is described in silicon.hpp), for comparison with
 // Quantum ESPRESSO in both result and time.
 //
+// Three runs: bands in double precision with the first iterations in single (the default),
+// all in double, and all in single. Name some of them, "mixed", "double" or "single", to do
+// only these: the memory that nvidia-smi shows is then that of one run.
+//
 // Printed: every iteration, then the parts of the total energy in rydberg as
 // Quantum ESPRESSO prints them, and some eigenvalues in electronvolt.
 //
@@ -12,7 +16,10 @@
 #include "amped/scf/ground_state.hpp"
 #include "silicon.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 using namespace amped;
 using amped::benchmark::Silicon;
@@ -25,9 +32,21 @@ constexpr int fft_bands = 16;
 constexpr double rydberg = 2.0;                   // per hartree
 constexpr double electronvolt = 27.211386245988;  // per hartree
 
+const char* name_of(SolverPrecision precision) {
+    switch (precision) {
+        case SolverPrecision::single_precision:
+            return "single";
+        case SolverPrecision::single_precision_filter:
+            return "filter in single";
+        case SolverPrecision::double_precision:
+            return "double";
+    }
+    return "";
+}
+
 template <RealScalar Real>
-void run(const Silicon& silicon, const DensityGrid& density_grid) {
-    const char* name = std::same_as<Real, float> ? "single" : "double";
+void run(const Silicon& silicon, const DensityGrid& density_grid, const char* name,
+         SolverPrecision first_precision) {
     WorkspaceShape shape;
     shape.bands = band_count;
     shape.coefficients = silicon.basis.size();
@@ -48,7 +67,9 @@ void run(const Silicon& silicon, const DensityGrid& density_grid) {
                                 .pseudopotentials = silicon.species,
                                 .projectors = silicon.projectors,
                                 .functional = xc::Functional::pbe};
-    GroundState<Real> state(system, workspace, linear_algebra);
+    ScfOptions options;
+    options.first_precision = first_precision;
+    GroundState<Real> state(system, workspace, linear_algebra, options);
 
     CoefficientBlock<Complex<Real>> psi("psi", 1, band_count, silicon.basis.size());
     VectorBatch<Real> eigenvalues("eigenvalues", band_count, 1);
@@ -58,9 +79,9 @@ void run(const Silicon& silicon, const DensityGrid& density_grid) {
     const ScfIteration last = state.run(psi, eigenvalues, [&](const ScfIteration& iteration) {
         std::printf(
             "%s  iteration %2d  total energy %16.8f Ry   density change %9.2e   "
-            "band residual %9.2e Ha\n",
+            "band residual %9.2e Ha   %s\n",
             name, iteration.number, rydberg * iteration.energies.total(), iteration.density_change,
-            iteration.band_residual);
+            iteration.band_residual, name_of(iteration.precision));
     });
     Kokkos::fence();
     const double seconds = timer.seconds();
@@ -97,7 +118,18 @@ int main(int argc, char* argv[]) {
         "pseudopotential: %s\n",
         ExecutionSpace::name(), silicon.atoms.count(), silicon.basis.size(), band_count,
         silicon.species[0].functional.c_str());
-    run<double>(silicon, density_grid);
-    run<float>(silicon, density_grid);
+    const std::vector<std::string> names(argv + 1, argv + argc);
+    const auto wanted = [&](const char* name) {
+        return names.empty() || std::ranges::find(names, name) != names.end();
+    };
+    if (wanted("mixed")) {
+        run<double>(silicon, density_grid, "mixed", SolverPrecision::single_precision);
+    }
+    if (wanted("double")) {
+        run<double>(silicon, density_grid, "double", SolverPrecision::double_precision);
+    }
+    if (wanted("single")) {
+        run<float>(silicon, density_grid, "single", SolverPrecision::single_precision);
+    }
     return 0;
 }

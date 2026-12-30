@@ -47,6 +47,13 @@ inline double filter_amplification(const FilterInterval& interval, int degree) {
     return std::cosh(degree * std::acosh((centre - interval.lowest) / half_width));
 }
 
+/// The highest degree, up to `wanted`, whose amplification stays below `limit`; at least 1.
+inline int degree_within(const FilterInterval& interval, int wanted, double limit) {
+    int degree = wanted;
+    while (degree > 1 && filter_amplification(interval, degree) > limit) --degree;
+    return degree;
+}
+
 /// psi <- p(H) psi, with p the scaled Chebyshev polynomial of the given degree.
 ///
 /// Borrows two wavefunction-sized scratch blocks. The handle `psi` may be

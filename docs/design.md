@@ -64,10 +64,13 @@ memory.
 
 | Data | Precision |
 |---|---|
-| Wave functions, application of the Hamiltonian, products of whole blocks | Single |
-| Bands-by-bands matrices | Double |
+| Everything about the bands in the first SCF iterations | Single |
+| The bands in the last SCF iterations | Double; their Chebyshev filter still in single |
+| The filter, if a tight tolerance needs it | Double |
 | Energy sums, density, potential, mixing history | Double throughout |
-| The last SCF iterations | Double, kept as short as possible |
+
+The loop moves on when rounding limits the bands, which it sees from their residual
+([theory](theory/self_consistency.md#precision)).
 
 Precision is a template parameter. A calculation wholly in double precision is
 always available and is the reference for every mixed-precision result.
@@ -119,6 +122,7 @@ Memory rules:
 
 - One workspace object allocates the scratch for the bands at setup. The density grid
   keeps its own: it is always in double precision, the workspace in that of the bands.
+- Single precision borrows the scratch memory of double precision and has none of its own.
 - Functions write into storage the caller provides and never return new arrays.
 - Slices are subviews; work blocks rotate by swapping handles.
 - Only scalars return to the host during the SCF loop.
@@ -160,7 +164,7 @@ so far; ultrasoft and PAW are planned.
 | 1 | Device layer, workspace, allocation test (done) |
 | 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), local potential and projectors (done), batched kernel (done), Chebyshev solver (done), density and potentials (done), self-consistent loop (done), symmetry (done) |
 | 3 | Forces, stress, collinear spin, metals, relaxation of atoms and cell |
-| 4 | Mixed precision, gamma-point calculations, real-space projectors |
+| 4 | Mixed precision (done), gamma-point calculations, real-space projectors |
 | 5 | Ultrasoft, then PAW |
 | 6 | Remaining eigensolvers |
 | 7 | Hybrid functionals |

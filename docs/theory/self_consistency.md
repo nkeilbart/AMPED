@@ -14,10 +14,49 @@ until input and output agree. The bands are not converged in each step. They imp
 together with the density.
 
 The loop ends when $\int |n_\text{out} - n_\text{in}|\,d\mathbf r$ per electron is below a
-tolerance: by default 1e-7 with bands in double precision and 1e-5 in single, where rounding
-keeps the density from settling much further.
+tolerance: by default 1e-7. A calculation wholly in single precision ends at 1e-5, because
+rounding keeps the density from settling much further.
 
 Code: [`scf/ground_state.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/scf/ground_state.hpp).
+
+## Precision
+
+Single precision is several times faster than double on many GPUs, and the bands of the first
+iterations need not be accurate. The loop therefore climbs three steps:
+
+| `SolverPrecision` | Bands | Filter |
+|---|---|---|
+| `single_precision` | single | single |
+| `single_precision_filter` | double | single |
+| `double_precision` | double | double |
+
+The density, the potential, the energies and the mixing are in double precision throughout, so
+the loop goes on across a change as if nothing had happened. It never ends with bands in single
+precision.
+
+**From the first step to the second.** Rounding leaves an error in $H\psi$ of the order of
+$\epsilon\,\lambda_\text{top}$, with $\epsilon = 1.2\times10^{-7}$ and $\lambda_\text{top}$ the
+largest eigenvalue. The residual of the occupied bands, $\lVert H\psi_n-\varepsilon_n\psi_n\rVert$,
+levels off there. The bands change to double precision once it is less than
+$2\epsilon\,\lambda_\text{top}$, or has fallen by less than a fifth in three iterations.
+
+**From the second to the third.** The filter only has to turn the bands toward the lowest
+eigenvectors. The eigenvectors themselves come from the Rayleigh-Ritz step in double precision,
+so the rounding of the filter enters the energy at second order, and it does not add up from one
+iteration to the next. This is usually enough to finish. The filter changes to double precision
+only when the residual has levelled off and the density stalls as well: its change is more than
+half of what it was two iterations before. If the change per electron is larger than the
+residual in hartree, the mixing is the likely cause and not rounding. The filter then stays in
+single precision for up to ten iterations.
+
+`ScfOptions::first_precision` chooses the step to begin with. With `double_precision` nothing is
+done in single. That is the reference, and the [validation](../validation.md) compares the two.
+
+Single precision works in the scratch memory of double precision, which is idle meanwhile. Only
+the projectors are kept twice.
+
+Code: [`scf/precision_switch.cpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/scf/precision_switch.cpp),
+[`eigensolver/single_precision_solver.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/single_precision_solver.hpp).
 
 ## Total energy
 

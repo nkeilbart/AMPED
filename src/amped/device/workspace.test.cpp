@@ -10,7 +10,9 @@ namespace amped::workspace_test {
 TEST_CASE("a scratch pool lends each array to one borrower at a time", "[device][workspace]") {
     ScratchPool<Vector<double>> pool("pool", 2, 10);
 
+    REQUIRE_FALSE(pool.any_in_use());
     auto first = pool.borrow();
+    REQUIRE(pool.any_in_use());
     auto second = pool.borrow();
     REQUIRE(first.view().data() != second.view().data());
     REQUIRE_THROWS(pool.borrow());

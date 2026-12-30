@@ -11,8 +11,6 @@
 #include "amped/eigensolver/block_operations.hpp"
 #include "amped/hamiltonian/hamiltonian.hpp"
 
-#include <cmath>
-
 namespace amped {
 
 /// How the bands are multiplied by the inverse Cholesky factor.
@@ -64,16 +62,16 @@ void orthonormalize(LinearAlgebra& linear_algebra, Workspace<Real>& workspace,
 /// psi Q. On return the bands of each k-point are ordered by eigenvalue and
 /// `eigenvalues`, indexed (band, k-point), holds the eigenvalues in hartree.
 ///
-/// Returns the root-mean-square residual per band, the norm of
-/// H psi - eigenvalue * psi averaged over all bands and k-points, in hartree.
-/// It is zero when the bands are exact eigenvectors.
+/// Returns the residual of the bands in hartree, each counted with its weight in `weights`
+/// (see weighted_residual).
 ///
 /// Borrows a batch of band matrices and two wavefunction-sized blocks. The
 /// handle `psi` is exchanged with scratch.
 template <RealScalar Real>
 double rayleigh_ritz(const Hamiltonian<Real>& hamiltonian, LinearAlgebra& linear_algebra,
                      Workspace<Real>& workspace, ProductPrecision precision,
-                     CoefficientBlock<Complex<Real>>& psi, const VectorBatch<Real>& eigenvalues) {
+                     CoefficientBlock<Complex<Real>>& psi, const VectorBatch<Real>& eigenvalues,
+                     const VectorBatch<double>& weights = {}) {
     using S = Complex<Real>;
     const auto h_psi_scratch = workspace.coefficient_blocks.borrow();
     const auto subspace = workspace.band_matrices.borrow();
@@ -92,8 +90,7 @@ double rayleigh_ritz(const Hamiltonian<Real>& hamiltonian, LinearAlgebra& linear
     spare.exchange(psi);
     const auto& rotated_h_psi = spare.view();
     linear_algebra.rotate_each<S>(h_psi, rotations, rotated_h_psi, precision);
-    const auto band_count = static_cast<double>(psi.extent(0) * psi.extent(1));
-    return std::sqrt(squared_residual(rotated_h_psi, psi, eigenvalues) / band_count);
+    return weighted_residual(rotated_h_psi, psi, eigenvalues, weights);
 }
 
 }  // namespace amped
