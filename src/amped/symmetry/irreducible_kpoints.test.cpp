@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <numeric>
+#include <stdexcept>
 #include <vector>
 
 namespace amped::irreducible_kpoints_test {
@@ -60,6 +61,30 @@ TEST_CASE("time reversal alone pairs k with -k", "[symmetry]") {
     REQUIRE(irreducible_kpoints(grid, identity, false).count() == 27);
     // Gamma is its own partner; the other 26 points form 13 pairs.
     REQUIRE(irreducible_kpoints(grid, identity, true).count() == 14);
+}
+
+TEST_CASE("images are found across the edges of the boxes and of the cell", "[symmetry]") {
+    const std::vector<SymmetryOperation> identity(1);
+    const double tiny = 1e-12;
+    KPoints kpoints;
+    kpoints.fractional = {{0, 0, 0},
+                          {1 - tiny, tiny, -tiny},
+                          {0.25, 0.25, 0.25},
+                          {0.25 - 3e-9, 0.25, 0.25 - 3e-9},
+                          {0.25, 0.25 + 3e-9, 0.25}};
+    kpoints.weights.assign(5, 0.2);
+    const KPoints reduced = irreducible_kpoints(kpoints, identity, false);
+    REQUIRE(reduced.count() == 2);
+    REQUIRE(reduced.weights[0] == Approx(0.4));
+    REQUIRE(reduced.weights[1] == Approx(0.6));
+}
+
+TEST_CASE("a tolerance that makes no sense for k-points is refused", "[symmetry]") {
+    const std::vector<SymmetryOperation> identity(1);
+    REQUIRE_THROWS_AS(irreducible_kpoints(gamma_point(), identity, true, -1e-8),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS(irreducible_kpoints(gamma_point(), identity, true, 0.1),
+                      std::invalid_argument);
 }
 
 }  // namespace amped::irreducible_kpoints_test

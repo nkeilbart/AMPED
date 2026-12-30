@@ -22,6 +22,9 @@ namespace amped {
 /// each with the summed weight of its set. Images that are not in `kpoints`
 /// are not added: for a grid that the operations do not map onto itself, the
 /// result stands for the grid together with all its images.
+///
+/// `tolerance` is how far, in fractional coordinates, an image may be from a k-point: at most
+/// 1/1024. The rotations of the operations must form a group.
 KPoints irreducible_kpoints(const KPoints& kpoints,
                             const std::vector<SymmetryOperation>& operations,
                             bool time_reversal = true, double tolerance = 1e-8);

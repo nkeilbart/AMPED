@@ -52,6 +52,46 @@ Vector<double> uneven_function(const GridShape& grid) {
     return function;
 }
 
+/// A density made of a few waves, which is known at every point.
+double density_at(const Vector3& f) {
+    constexpr double two_pi = 2 * std::numbers::pi;
+    return 1.0 + 0.3 * std::cos(two_pi * f[0] + 0.4) +
+           0.2 * std::cos(two_pi * (f[1] - 2 * f[2]) + 1.1) +
+           0.1 * std::cos(two_pi * (2 * f[0] + f[1] + f[2]) + 2.0);
+}
+
+/// Symmetrizes density_at, and returns the largest difference from its average over the
+/// operations computed point by point.
+double largest_error(const DensityGrid& grid, const std::vector<SymmetryOperation>& operations) {
+    const GridShape& shape = grid.basis().grid();
+    std::vector<double> values;
+    std::vector<double> expected;
+    for (int x = 0; x < shape[0]; ++x) {
+        for (int y = 0; y < shape[1]; ++y) {
+            for (int z = 0; z < shape[2]; ++z) {
+                const Vector3 position = {static_cast<double>(x) / shape[0],
+                                          static_cast<double>(y) / shape[1],
+                                          static_cast<double>(z) / shape[2]};
+                values.push_back(density_at(position));
+                double sum = 0;
+                for (const SymmetryOperation& operation : operations) {
+                    sum += density_at(transformed(operation, position));
+                }
+                expected.push_back(sum / static_cast<double>(operations.size()));
+            }
+        }
+    }
+    const Vector<double> density("density", values.size());
+    copy_from_host(values, density);
+    DensitySymmetrizer(grid, operations).symmetrize(density);
+    const auto found = host_copy(density);
+    double largest = 0;
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        largest = std::max(largest, std::abs(found(i) - expected[i]));
+    }
+    return largest;
+}
+
 }  // namespace
 
 TEST_CASE("a symmetrized density is unchanged by symmetrizing again", "[symmetry]") {
@@ -114,47 +154,28 @@ TEST_CASE("a symmetrized density has the symmetry of the cube", "[symmetry]") {
 }
 
 TEST_CASE("the average agrees with moving every point by hand", "[symmetry]") {
-    // A density of a few waves is known at every point, also where the operations put points
-    // of the grid between grid points: the quarter translations of diamond do so if the grid
-    // is not divisible by four.
-    const Cell cell = fcc_cell(10.2);
     const double cutoff = 6.0;
-    const GridShape shape = {15, 15, 15};
-    const DensityGrid grid(cell, shape, cutoff);
-    const auto operations = find_symmetries(cell, diamond_atoms());
-    const auto density_at = [](const Vector3& f) {
-        constexpr double two_pi = 2 * std::numbers::pi;
-        return 1.0 + 0.3 * std::cos(two_pi * f[0] + 0.4) +
-               0.2 * std::cos(two_pi * (f[1] - 2 * f[2]) + 1.1) +
-               0.1 * std::cos(two_pi * (2 * f[0] + f[1] + f[2]) + 2.0);
-    };
-    const auto position = [&](int x, int y, int z) {
-        return Vector3{static_cast<double>(x) / shape[0], static_cast<double>(y) / shape[1],
-                       static_cast<double>(z) / shape[2]};
-    };
-    std::vector<double> values;
-    std::vector<double> expected;
-    for (int x = 0; x < shape[0]; ++x) {
-        for (int y = 0; y < shape[1]; ++y) {
-            for (int z = 0; z < shape[2]; ++z) {
-                values.push_back(density_at(position(x, y, z)));
-                double sum = 0;
-                for (const SymmetryOperation& operation : operations) {
-                    sum += density_at(transformed(operation, position(x, y, z)));
-                }
-                expected.push_back(sum / static_cast<double>(operations.size()));
-            }
-        }
+    SECTION("diamond, on a grid whose points its quarter translations miss") {
+        const Cell cell = fcc_cell(10.2);
+        const DensityGrid grid(cell, {15, 15, 15}, cutoff);
+        REQUIRE(largest_error(grid, find_symmetries(cell, diamond_atoms())) < 1e-13);
     }
-    const Vector<double> density("density", values.size());
-    copy_from_host(values, density);
-    DensitySymmetrizer(grid, operations).symmetrize(density);
-    const auto found = host_copy(density);
-    double largest = 0;
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        largest = std::max(largest, std::abs(found(i) - expected[i]));
+    SECTION("diamond away from the origin, where most rotations need a translation") {
+        const Cell cell = fcc_cell(10.2);
+        const DensityGrid grid(cell, {15, 15, 15}, cutoff);
+        const Atoms atoms{{0, 0}, {{0.1, 0.2, 0.3}, {0.35, 0.45, 0.55}}};
+        REQUIRE(largest_error(grid, find_symmetries(cell, atoms)) < 1e-13);
     }
-    REQUIRE(largest < 1e-13);
+    SECTION("hexagonal close packing, with a longer third axis and screw axes") {
+        const double a = 6.0;
+        const Cell cell{
+            {{{a, 0.0, 0.0}, {-a / 2, a * std::numbers::sqrt3 / 2, 0.0}, {0.0, 0.0, 9.8}}}};
+        const DensityGrid grid(cell, {15, 15, 20}, cutoff);
+        const Atoms atoms{{0, 0}, {{1.0 / 3, 2.0 / 3, 0.25}, {2.0 / 3, 1.0 / 3, 0.75}}};
+        const auto operations = find_symmetries(cell, atoms);
+        REQUIRE(operations.size() == 24);
+        REQUIRE(largest_error(grid, operations) < 1e-13);
+    }
 }
 
 TEST_CASE("symmetrizing does not allocate, and needs operations of the lattice", "[symmetry]") {
@@ -170,6 +191,11 @@ TEST_CASE("symmetrizing does not allocate, and needs operations of the lattice",
     REQUIRE_THROWS_AS(DensitySymmetrizer(grid, {}), std::invalid_argument);
     const SymmetryOperation stretch{.rotation = {{{2, 0, 0}, {0, 1, 0}, {0, 0, 1}}}};
     REQUIRE_THROWS_AS(DensitySymmetrizer(grid, {stretch}), std::invalid_argument);
+    // The operations of a cube, in a cell that is longer along one axis.
+    const Cell longer{{{{8.0, 0.0, 0.0}, {0.0, 8.0, 0.0}, {0.0, 0.0, 16.0}}}};
+    const DensityGrid longer_grid(longer, fft_grid_for(longer, 6.0), 6.0);
+    REQUIRE_THROWS_AS(DensitySymmetrizer(longer_grid, lattice_symmetries(cell)),
+                      std::invalid_argument);
 }
 
 }  // namespace amped::density_symmetrizer_test

@@ -3,7 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 namespace amped::operations_test {
@@ -41,6 +43,16 @@ bool maps_atoms_onto_atoms(const std::vector<SymmetryOperation>& operations, con
     return true;
 }
 
+IntegerMatrix3 product(const IntegerMatrix3& a, const IntegerMatrix3& b) {
+    IntegerMatrix3 result{};
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            for (int k = 0; k < 3; ++k) result[i][j] += a[i][k] * b[k][j];
+        }
+    }
+    return result;
+}
+
 }  // namespace
 
 TEST_CASE("the lattice symmetries are those of the crystal system", "[symmetry]") {
@@ -58,9 +70,10 @@ TEST_CASE("the lattice symmetries are those of the crystal system", "[symmetry]"
         2);
     // Hexagonal.
     const double a = 6.0;
-    REQUIRE(lattice_symmetries(
-                Cell{{{{a, 0.0, 0.0}, {-a / 2, a * std::sqrt(3.0) / 2, 0.0}, {0.0, 0.0, 9.0}}}})
-                .size() == 24);
+    REQUIRE(
+        lattice_symmetries(
+            Cell{{{{a, 0.0, 0.0}, {-a / 2, a * std::numbers::sqrt3 / 2, 0.0}, {0.0, 0.0, 9.0}}}})
+            .size() == 24);
 }
 
 TEST_CASE("the lattice symmetries do not depend on the choice of cell", "[symmetry]") {
@@ -86,8 +99,8 @@ TEST_CASE("diamond has 48 operations, half of them with a translation", "[symmet
     for (const SymmetryOperation& operation : operations) {
         if (norm(operation.translation) > 1e-6) ++with_translation;
     }
-    // The operations that exchange the two atoms, such as the inversion about
-    // the first atom followed by the move from one atom to the other.
+    // With the first atom at the origin, these are the operations that exchange the two
+    // atoms, such as the inversion about the middle of the bond.
     REQUIRE(with_translation == 24);
 }
 
@@ -105,6 +118,40 @@ TEST_CASE("atoms lower the symmetry of the lattice", "[symmetry]") {
     // Three atoms in general positions: nothing but the identity.
     const Atoms general{{0, 0, 1}, {{0.1, 0.2, 0.3}, {0.6, 0.55, 0.8}, {0.9, 0.05, 0.45}}};
     REQUIRE(find_symmetries(cell, general).size() == 1);
+}
+
+TEST_CASE("the rotations form a group when an atom is off by about the tolerance", "[symmetry]") {
+    // Judged one by one, some of the 48 rotations of diamond pass and their products do not.
+    const double tolerance = 1e-5;
+    for (const double shift : {0.4e-5, 0.8e-5, 1.5e-5}) {
+        const Atoms atoms{{0, 0}, {{0.0, 0.0, 0.0}, {0.25 + shift, 0.25, 0.25}}};
+        const auto operations = find_symmetries(fcc_cell(10.2), atoms, tolerance);
+        CAPTURE(shift);
+        REQUIRE(operations.size() == (shift < tolerance / 2 ? 48 : 4));
+        for (const SymmetryOperation& a : operations) {
+            for (const SymmetryOperation& b : operations) {
+                REQUIRE(std::ranges::count(operations, product(a.rotation, b.rotation),
+                                           &SymmetryOperation::rotation) == 1);
+            }
+        }
+    }
+}
+
+TEST_CASE("coordinates with six decimals keep the symmetry", "[symmetry]") {
+    const double a = 6.0;
+    const Cell cell{{{{a, 0.0, 0.0}, {-a / 2, a * std::numbers::sqrt3 / 2, 0.0}, {0.0, 0.0, 9.8}}}};
+    const Atoms atoms{{0, 0}, {{0.333333, 0.666667, 0.25}, {0.666667, 0.333333, 0.75}}};
+    REQUIRE(find_symmetries(cell, atoms).size() == 24);
+}
+
+TEST_CASE("each rotation gets its shortest translation", "[symmetry]") {
+    // The doubled cell again. The inversion puts the first atom onto itself with a
+    // translation of half a cell, and onto the second one with none.
+    const Cell cell{{{{14.0, 0.0, 0.0}, {0.0, 7.0, 0.0}, {0.0, 0.0, 7.0}}}};
+    const Atoms atoms{{0, 0}, {{0.25, 0.0, 0.0}, {0.75, 0.0, 0.0}}};
+    for (const SymmetryOperation& operation : find_symmetries(cell, atoms)) {
+        REQUIRE(norm(operation.translation) == 0.0);
+    }
 }
 
 TEST_CASE("an operation may not exchange atoms of different species", "[symmetry]") {

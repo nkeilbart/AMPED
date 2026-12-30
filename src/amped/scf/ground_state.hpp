@@ -146,6 +146,9 @@ public:
             throw std::invalid_argument(
                 "GroundState: the bands and the density need the same cell and grid");
         }
+        if (system.symmetrizer != nullptr && &system.symmetrizer->grid() != &system.density_grid) {
+            throw std::invalid_argument("GroundState: the symmetrizer is for another density grid");
+        }
     }
 
     /// Iterates to self-consistency, starting from the superposition of atomic

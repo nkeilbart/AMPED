@@ -3,6 +3,7 @@
 
 #include "amped/device/parallel.hpp"
 
+#include <cmath>
 #include <numbers>
 #include <stdexcept>
 
@@ -10,26 +11,43 @@ namespace amped {
 
 namespace {
 
+/// Whether R keeps the lengths of the lattice vectors and the angles between them. R moves
+/// lattice vector j to sum_i R_ij a_i.
+bool keeps_lattice(const Cell& cell, const IntegerMatrix3& r) {
+    constexpr double tolerance = 1e-3;
+    const Matrix3& a = cell.lattice_vectors();
+    Matrix3 moved{};
+    for (int j = 0; j < 3; ++j) {
+        const Vector3 column = {static_cast<double>(r[0][j]), static_cast<double>(r[1][j]),
+                                static_cast<double>(r[2][j])};
+        moved[j] = combination(column, a);
+    }
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            const double change = std::abs(dot(moved[i], moved[j]) - dot(a[i], a[j]));
+            if (change > tolerance * norm(a[i]) * norm(a[j])) return false;
+        }
+    }
+    return true;
+}
+
 /// The inverse of the transpose of an integer matrix whose determinant is 1 or -1: its
 /// cofactors times the determinant.
 IntegerMatrix3 inverse_transpose(const IntegerMatrix3& r) {
-    IntegerMatrix3 cofactors{};
+    IntegerMatrix3 result{};
     for (int i = 0; i < 3; ++i) {
         const auto& a = r[(i + 1) % 3];
         const auto& b = r[(i + 2) % 3];
         for (int j = 0; j < 3; ++j) {
-            cofactors[i][j] = a[(j + 1) % 3] * b[(j + 2) % 3] - a[(j + 2) % 3] * b[(j + 1) % 3];
+            result[i][j] = a[(j + 1) % 3] * b[(j + 2) % 3] - a[(j + 2) % 3] * b[(j + 1) % 3];
         }
     }
     const int determinant =
-        r[0][0] * cofactors[0][0] + r[0][1] * cofactors[0][1] + r[0][2] * cofactors[0][2];
-    if (determinant != 1 && determinant != -1) {
-        throw std::invalid_argument("DensitySymmetrizer: an operation does not keep the lattice");
-    }
-    for (auto& row : cofactors) {
+        r[0][0] * result[0][0] + r[0][1] * result[0][1] + r[0][2] * result[0][2];
+    for (auto& row : result) {
         for (int& element : row) element *= determinant;
     }
-    return cofactors;
+    return result;
 }
 
 /// coefficients(m) = the average over the operations of n(m') exp(2 pi i m' . t). The n are
@@ -77,6 +95,9 @@ DensitySymmetrizer::DensitySymmetrizer(const DensityGrid& grid,
     std::vector<int> matrices;
     std::vector<double> translations;
     for (const SymmetryOperation& operation : operations) {
+        if (!keeps_lattice(grid.basis().cell(), operation.rotation)) {
+            throw std::invalid_argument("DensitySymmetrizer: an operation is not of this lattice");
+        }
         for (const auto& row : inverse_transpose(operation.rotation)) {
             matrices.insert(matrices.end(), row.begin(), row.end());
         }

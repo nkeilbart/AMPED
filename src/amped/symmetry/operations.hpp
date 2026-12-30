@@ -7,9 +7,9 @@
 // lattice vectors, it reads
 //     x' = R x + t,
 // with R a matrix of integers (a rotation, a reflection or the inversion,
-// which must map the lattice onto itself) and t a translation by a fraction
-// of the lattice vectors, which is zero for most operations and not for screw
-// axes and glide planes.
+// which must map the lattice onto itself) and t a translation by a fraction of the lattice
+// vectors. t depends on where the origin is. For many crystals it is zero for every R if the
+// origin is chosen well; with screw axes and glide planes it cannot be.
 //
 // Symmetry saves work in two ways. The bands at two k-points that an
 // operation maps onto each other have the same energies, so only one of them
@@ -50,14 +50,18 @@ bool same_site(const Vector3& a, const Vector3& b, double tolerance);
 /// first. `tolerance` is relative to the lengths of the lattice vectors.
 std::vector<SymmetryOperation> lattice_symmetries(const Cell& cell, double tolerance = 1e-6);
 
-/// The symmetry operations of the atoms in the cell, the identity first.
-/// `tolerance` is how far, in fractional coordinates, an atom may be from
-/// where an operation puts it.
+/// The symmetry operations of the atoms in the cell, the identity first. `tolerance` is how
+/// far, in fractional coordinates, an atom may be from where an operation puts it.
 ///
-/// One operation is returned per R. If the cell is a multiple of a smaller
-/// one, the translations of the smaller cell are symmetries too; they are not
-/// returned, and each R gets the shortest of its possible translations.
+/// The rotations always form a group: one after the other, two of them make a third one of the
+/// set. If atoms are about as far off as the tolerance, some rotations of a group pass and others
+/// do not. The density averaged over them would be wrong. The tolerance is then lowered until
+/// the rotations that are left form a group.
+///
+/// One operation is returned per R, with the shortest of its possible translations, measured in
+/// fractional coordinates. If the cell is a multiple of a smaller one, the translations of the
+/// smaller cell are symmetries too. They are not returned.
 std::vector<SymmetryOperation> find_symmetries(const Cell& cell, const Atoms& atoms,
-                                               double tolerance = 1e-6);
+                                               double tolerance = 1e-5);
 
 }  // namespace amped

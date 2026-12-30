@@ -20,13 +20,20 @@ namespace amped {
 
 class DensitySymmetrizer {
 public:
-    /// The operations must be a group up to lattice translations, as find_symmetries returns
-    /// them for a primitive cell. The grid must outlive this object.
+    /// The operations must keep the lattice of the grid, and their rotations must form a group, as
+    /// those of find_symmetries do. The grid must outlive this object.
+    ///
+    /// If the cell is a multiple of a smaller one, the density must have the translations of the
+    /// smaller cell already. In the self-consistent loop it does, but for the errors of the bands,
+    /// because it starts from the atoms. Then it does not matter which of its possible
+    /// translations an operation has.
     DensitySymmetrizer(const DensityGrid& grid, const std::vector<SymmetryOperation>& operations);
 
     /// Replaces `density`, one value per grid point, by its average over the operations.
     /// Uses field 0 of the grid's scratch.
     void symmetrize(const Vector<double>& density) const;
+
+    [[nodiscard]] const DensityGrid& grid() const { return grid_; }
 
 private:
     const DensityGrid& grid_;

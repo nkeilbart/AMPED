@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <set>
 
 namespace amped {
 
@@ -59,14 +60,22 @@ bool is_symmetry_of(const Atoms& atoms, const SymmetryOperation& operation, doub
     return true;
 }
 
-/// The translations that put the first atom, once rotated, onto an atom of its species. The
+/// An atom of the species with the fewest atoms: it has the fewest places to go to.
+int atom_of_rarest_species(const Atoms& atoms) {
+    const auto& species = atoms.species();
+    const auto rarest = std::ranges::min_element(
+        species, {}, [&](int s) { return std::ranges::count(species, s); });
+    return static_cast<int>(rarest - species.begin());
+}
+
+/// The translations that put atom `first`, once rotated, onto an atom of its species. The
 /// shortest comes first.
 std::vector<Vector3> possible_translations(const IntegerMatrix3& rotation, const Atoms& atoms,
-                                           double tolerance) {
-    const Vector3 rotated = transformed({.rotation = rotation}, atoms.fractional()[0]);
+                                           int first, double tolerance) {
+    const Vector3 rotated = transformed({.rotation = rotation}, atoms.fractional()[first]);
     std::vector<Vector3> translations;
     for (int target = 0; target < atoms.count(); ++target) {
-        if (atoms.species()[target] != atoms.species()[0]) continue;
+        if (atoms.species()[target] != atoms.species()[first]) continue;
         Vector3 translation{};
         for (int axis = 0; axis < 3; ++axis) {
             const double shift = atoms.fractional()[target][axis] - rotated[axis];
@@ -82,14 +91,50 @@ std::vector<Vector3> possible_translations(const IntegerMatrix3& rotation, const
 
 /// The shortest translation that makes `rotation` a symmetry of the atoms, if there is one.
 std::optional<Vector3> translation_for(const IntegerMatrix3& rotation, const Atoms& atoms,
-                                       double tolerance) {
-    if (atoms.count() == 0) return Vector3{0, 0, 0};
-    for (const Vector3& translation : possible_translations(rotation, atoms, tolerance)) {
+                                       int first, double tolerance) {
+    for (const Vector3& translation : possible_translations(rotation, atoms, first, tolerance)) {
         if (is_symmetry_of(atoms, {.rotation = rotation, .translation = translation}, tolerance)) {
             return translation;
         }
     }
     return std::nullopt;
+}
+
+/// `a` after `b`.
+IntegerMatrix3 product(const IntegerMatrix3& a, const IntegerMatrix3& b) {
+    IntegerMatrix3 result{};
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            for (int k = 0; k < 3; ++k) result[i][j] += a[i][k] * b[k][j];
+        }
+    }
+    return result;
+}
+
+/// Whether every product of two rotations of the set is in the set. A finite set of invertible
+/// matrices then holds the inverses, too.
+bool rotations_form_a_group(const std::vector<SymmetryOperation>& operations) {
+    std::set<IntegerMatrix3> rotations;
+    for (const SymmetryOperation& operation : operations) rotations.insert(operation.rotation);
+    return std::ranges::all_of(rotations, [&](const IntegerMatrix3& a) {
+        return std::ranges::all_of(
+            rotations, [&](const IntegerMatrix3& b) { return rotations.contains(product(a, b)); });
+    });
+}
+
+/// The operations that keep the lattice and the atoms to within `tolerance`, each judged by
+/// itself.
+std::vector<SymmetryOperation> operations_within(const Cell& cell, const Atoms& atoms,
+                                                 double tolerance) {
+    std::vector<SymmetryOperation> operations = lattice_symmetries(cell, tolerance);
+    if (atoms.count() == 0) return operations;
+    const int first = atom_of_rarest_species(atoms);
+    std::erase_if(operations, [&](SymmetryOperation& operation) {
+        const auto translation = translation_for(operation.rotation, atoms, first, tolerance);
+        if (translation) operation.translation = *translation;
+        return !translation;
+    });
+    return operations;
 }
 
 bool is_identity(const IntegerMatrix3& rotation) {
@@ -150,13 +195,12 @@ std::vector<SymmetryOperation> lattice_symmetries(const Cell& cell, double toler
 
 std::vector<SymmetryOperation> find_symmetries(const Cell& cell, const Atoms& atoms,
                                                double tolerance) {
-    std::vector<SymmetryOperation> operations;
-    for (const SymmetryOperation& candidate : lattice_symmetries(cell, tolerance)) {
-        if (const auto translation = translation_for(candidate.rotation, atoms, tolerance)) {
-            operations.push_back({.rotation = candidate.rotation, .translation = *translation});
-        }
+    constexpr int most_attempts = 20;  // the last one with a millionth of the tolerance
+    for (int attempt = 0; attempt < most_attempts; ++attempt, tolerance /= 2) {
+        auto operations = operations_within(cell, atoms, tolerance);
+        if (rotations_form_a_group(operations)) return operations;
     }
-    return operations;
+    return {SymmetryOperation()};
 }
 
 }  // namespace amped

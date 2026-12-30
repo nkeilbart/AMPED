@@ -86,9 +86,10 @@ struct Diamond {
     static constexpr double cutoff = 8.0;
 
     bool symmetric;
+    double shift;  ///< of the second atom along the first axis, in fractional coordinates
     int band_count = 8;
     Cell cell{{{{0.0, 5.1, 5.1}, {5.1, 0.0, 5.1}, {5.1, 5.1, 0.0}}}};
-    Atoms atoms{{0, 0}, {{0.0, 0.0, 0.0}, {0.25, 0.25, 0.25}}};
+    Atoms atoms{{0, 0}, {{0.0, 0.0, 0.0}, {0.25 + shift, 0.25, 0.25}}};
     std::vector<SymmetryOperation> operations =
         symmetric ? find_symmetries(cell, atoms) : std::vector<SymmetryOperation>(1);
     GridShape shape = fft_grid_for(cell, 4 * cutoff);
@@ -106,7 +107,8 @@ struct Diamond {
                           .functional = xc::Functional::pbe,
                           .symmetrizer = symmetric ? &symmetrizer : nullptr};
 
-    explicit Diamond(bool use_symmetry) : symmetric(use_symmetry) {}
+    explicit Diamond(bool use_symmetry, double shift_of_atom = 0)
+        : symmetric(use_symmetry), shift(shift_of_atom) {}
 };
 
 template <typename ModelType>
@@ -218,6 +220,28 @@ TEST_CASE("an irreducible set of k-points gives the energy of the full grid", "[
         REQUIRE(result.lowest_eigenvalues[band] ==
                 Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
     }
+}
+
+TEST_CASE("a crystal that is nearly symmetric keeps its energy with reduced k-points", "[scf]") {
+    // Atoms that are off by less than the tolerance of 1e-5, and by about that much.
+    for (const double shift : {0.4e-5, 0.8e-5}) {
+        const Result reference = ground_state<double>(Diamond(false, shift));
+        const Result result = ground_state<double>(Diamond(true, shift));
+        REQUIRE(result.last.converged);
+        REQUIRE(result.last.energies.total() ==
+                Approx(reference.last.energies.total()).margin(1e-8));
+    }
+}
+
+TEST_CASE("a symmetrizer for another density grid is refused", "[scf]") {
+    const Diamond model(true);
+    const Diamond other(true);
+    PhysicalSystem system = model.system;
+    system.symmetrizer = &other.symmetrizer;
+    Workspace<double> workspace(workspace_shape(model));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model));
+    REQUIRE_THROWS_AS(GroundState<double>(system, workspace, linear_algebra),
+                      std::invalid_argument);
 }
 
 TEST_CASE("the converged energy does not depend on the mixing", "[scf]") {
