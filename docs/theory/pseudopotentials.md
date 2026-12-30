@@ -15,6 +15,10 @@ AMPED reads the Unified Pseudopotential Format (UPF), version 2. The files store
 in rydberg, which the reader converts to hartree. So far it accepts norm-conserving
 pseudopotentials without spin-orbit coupling and refuses all others.
 
+The scale of $\beta_i$ is a convention of the program that wrote the file: ONCVPSP
+normalizes the projectors, `ld1.x` does not. $D_{ij}$ is scaled to match, so only the
+products $\beta_i D_{ij} \beta_j$ have a meaning of their own.
+
 ## References
 
 1. L. Kleinman and D. M. Bylander, Phys. Rev. Lett. **48**, 1425 (1982).

@@ -29,7 +29,9 @@ namespace amped {
 struct RadialProjector {
     int angular_momentum;
 
-    /// r * beta(r) on the radial mesh. Dimension: bohr^(-1/2).
+    /// r * beta(r) on the radial mesh, as stored in the file. Its scale is a
+    /// convention of the program that wrote it: ONCVPSP normalizes the projectors,
+    /// ld1.x does not. Only together with the coupling do they have a meaning.
     std::vector<double> values;
 };
 
@@ -54,9 +56,9 @@ struct Pseudopotential {
 
     std::vector<RadialProjector> projectors;
 
-    /// D_ij in hartree, stored row after row: coupling[i * n + j] for n
-    /// projectors. It is nonzero only between projectors of equal angular
-    /// momentum.
+    /// D_ij, stored row after row: coupling[i * n + j] for n projectors. Its scale is
+    /// such that beta_i(r) D_ij beta_j(r') is in hartree / bohr^3. It is zero between
+    /// projectors of different angular momentum.
     std::vector<double> coupling;
 
     /// The density of the frozen core electrons, in electrons per bohr^3, for
