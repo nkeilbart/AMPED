@@ -85,7 +85,9 @@ The last one suits surfaces: electrons screen inside the slab and not in the vac
 
 $$\big(-\nabla^2 + k^2(\mathbf r)\big)\,v = 4\pi R, \qquad D[R] = -\frac{\nabla^2 v}{4\pi},$$
 
-by conjugate gradients to a relative accuracy of $10^{-3}$. The
+by conjugate gradients, until the residual of this equation has fallen by a factor of $10^3$.
+Raczkowski, Canning and Wang, whose idea this is, also include the gradient term of von
+Weizsäcker. The
 [comparison](../validation.md) shows how many iterations each choice takes.
 
 The densities are kept as plane-wave coefficients. A density is real, so half of them are

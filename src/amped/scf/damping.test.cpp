@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <numbers>
 #include <stdexcept>
 #include <vector>
@@ -26,7 +27,8 @@ double screening(double density) {
 }
 
 struct Setup {
-    Cell cell{{{{6.0, 0.3, 0.0}, {0.0, 5.0, 0.4}, {0.2, 0.0, 14.0}}}};
+    double length = 14.0;  // bohr, along the third axis
+    Cell cell{{{{6.0, 0.3, 0.0}, {0.0, 5.0, 0.4}, {0.2, 0.0, length}}}};
     double cutoff = 6.0;
     GridShape shape = fft_grid_for(cell, cutoff);
     DensityGrid grid{cell, shape, cutoff};
@@ -65,11 +67,50 @@ struct Setup {
     }
 };
 
+struct Accuracy {
+    double relative_error;
+    int steps;
+};
+
 double largest_difference(const Vector<Complex<double>>& a, const Vector<Complex<double>>& b) {
     return max_over<double>(
         "largest_difference", extents(a.extent(0)), AMPED_KERNEL(int i, double& largest) {
             largest = Kokkos::max(largest, Kokkos::abs(a(i) - b(i)));
         });
+}
+
+/// Chooses the potential v, computes the residual (-nabla^2 + k(r)^2) v that belongs to it, and
+/// compares the damped residual with -nabla^2 v. The constant that is added to v makes the
+/// residual neutral. `density_at` gives the density along the third axis.
+Accuracy local_damping(const Setup& s, const std::function<double(int)>& density_at) {
+    double screened = 0;
+    double total_screening = 0;
+    for (int x = 0; x < s.shape[0]; ++x) {
+        for (int z = 0; z < s.shape[2]; ++z) {
+            screened += screening(density_at(z)) * s.waves(x, z);
+            total_screening += screening(density_at(z));
+        }
+    }
+    const double constant = -screened / total_screening;
+    const auto potential =
+        s.coefficients(s.on_grid([&](int x, int, int z) { return constant + s.waves(x, z); }));
+    const auto residual = s.coefficients(s.on_grid(
+        [&](int x, int, int z) { return screening(density_at(z)) * (constant + s.waves(x, z)); }));
+    const Vector<Complex<double>> expected("expected", s.half.size());
+    const auto& g_squared = s.half.g_squared();
+    for_each(
+        "add_laplacian", extents(expected.extent(0)), AMPED_KERNEL(int i) {
+            expected(i) = g_squared(i) * potential(i);
+            residual(i) += expected(i);
+        });
+
+    const auto density = s.on_grid([&](int, int, int z) { return density_at(z); });
+    const int steps = ResidualDamping(s.half, DampingMethod::local_thomas_fermi, 0)
+                          .apply(density, residual, s.scratch);
+    const Vector<Complex<double>> zero("zero", s.half.size());
+    return {.relative_error =
+                largest_difference(residual, expected) / largest_difference(expected, zero),
+            .steps = steps};
 }
 
 }  // namespace
@@ -124,46 +165,39 @@ TEST_CASE("local damping equals Thomas-Fermi damping where the density is unifor
 }
 
 TEST_CASE("local damping solves the equation of the screened potential", "[mixer]") {
-    // Choose the potential v, compute the residual (-nabla^2 + k(r)^2) v that belongs to it,
-    // and expect -nabla^2 v back. The constant that is added to v makes the residual
-    // neutral.
     const Setup s;
-    const auto density = s.on_grid([&](int, int, int z) { return s.density_at(z); });
-    double screened = 0;
-    double total_screening = 0;
-    for (int x = 0; x < s.shape[0]; ++x) {
-        for (int z = 0; z < s.shape[2]; ++z) {
-            screened += screening(s.density_at(z)) * s.waves(x, z);
-            total_screening += screening(s.density_at(z));
-        }
-    }
-    const double constant = -screened / total_screening;
+    const Accuracy found = local_damping(s, [&](int z) { return s.density_at(z); });
+    REQUIRE(found.relative_error < 2e-3);
+}
 
-    const auto potential =
-        s.coefficients(s.on_grid([&](int x, int, int z) { return constant + s.waves(x, z); }));
-    const auto residual = s.coefficients(s.on_grid([&](int x, int, int z) {
-        return screening(s.density_at(z)) * (constant + s.waves(x, z));
-    }));
-    const Vector<Complex<double>> expected("expected", s.half.size());
-    const auto& g_squared = s.half.g_squared();
-    for_each(
-        "add_laplacian", extents(expected.extent(0)), AMPED_KERNEL(int i) {
-            expected(i) = g_squared(i) * potential(i);
-            residual(i) += expected(i);
-        });
+TEST_CASE("local damping converges for a slab with a long vacuum", "[mixer]") {
+    // Steps that ignore the earlier ones (steepest descent) would take far more.
+    const Setup s{.length = 85.0};
+    const auto slab = [&](int z) {
+        const double from_middle = std::abs(z * s.length / s.shape[2] - s.length / 2);  // bohr
+        return 0.015 * (1 + std::tanh(s.length / 4 - from_middle));
+    };
+    const Accuracy found = local_damping(s, slab);
+    CAPTURE(found.steps);
+    REQUIRE(found.relative_error < 1e-2);
+    REQUIRE(found.steps < 35);
+}
 
+TEST_CASE("without electrons nothing is screened", "[mixer]") {
+    const Setup s;
+    const auto damped = s.coefficients(s.on_grid([&](int x, int, int z) { return s.waves(x, z); }));
+    const auto before = s.coefficients(s.on_grid([&](int x, int, int z) { return s.waves(x, z); }));
+    const Vector<double> no_density("no_density", s.grid.point_count());
     ResidualDamping(s.half, DampingMethod::local_thomas_fermi, 0)
-        .apply(density, residual, s.scratch);
-    // The equation is solved to a relative accuracy of 1e-3.
-    const Vector<Complex<double>> zero("zero", s.half.size());
-    REQUIRE(largest_difference(residual, expected) < 2e-3 * largest_difference(expected, zero));
+        .apply(no_density, damped, s.scratch);
+    REQUIRE(largest_difference(damped, before) < 1e-14);
 }
 
 TEST_CASE("damping does not allocate, and refuses a negative wave vector", "[mixer]") {
     const Setup s;
     const auto density = s.on_grid([&](int, int, int z) { return s.density_at(z); });
     const auto residual = s.coefficients(density);
-    const ResidualDamping damping(s.half, DampingMethod::local_thomas_fermi, 0);
+    ResidualDamping damping(s.half, DampingMethod::local_thomas_fermi, 0);
     AllocationCounter counter;
     damping.apply(density, residual, s.scratch);
     REQUIRE(counter.allocations() == 0);

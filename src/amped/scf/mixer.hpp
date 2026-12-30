@@ -41,7 +41,7 @@ struct MixingOptions {
     MixingMethod method = MixingMethod::pulay;
     DampingMethod damping = DampingMethod::local_thomas_fermi;
 
-    /// Iterations that are remembered. Linear mixing needs one.
+    /// Iterations that are remembered. Linear mixing always uses one.
     int history = 8;
 
     /// The fraction of the damped residual that is added.
@@ -51,7 +51,7 @@ struct MixingOptions {
     double kerker_wave_vector = 0.8;
 
     /// For MixingMethod::periodic_pulay: Pulay's method is used in every iteration whose number
-    /// is a multiple of this.
+    /// is a multiple of this, counted from the start or the last reset().
     int pulay_period = 3;
 };
 

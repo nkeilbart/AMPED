@@ -4,8 +4,9 @@
 //
 // Every method here ends in the same form. From the input densities n_i of the last
 // iterations and their residuals R_i = (output of n_i) - n_i, the next input is
-//     n = sum_i c_i (n_i + P R_i)   with   sum_i c_i = 1.
-// They differ in the weights c_i, which depend on the overlaps <R_i|R_j> alone.
+//     n = sum_i c_i n_i + step * D(sum_i c_i R_i)   with   sum_i c_i = 1,
+// D being the damping. They differ in the weights c_i, which depend on the overlaps <R_i|R_j>
+// alone. These are a few dozen numbers on the host, so the functions here return new vectors.
 #pragma once
 
 #include <vector>

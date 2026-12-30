@@ -239,6 +239,27 @@ TEST_CASE("mixing keeps working when the history is full and after a reset", "[m
     REQUIRE(error_after(1, waves, mixer, input) < 1e-8);
 }
 
+TEST_CASE("a residual that repeats makes the mixer start over from the newest input", "[mixer]") {
+    const Waves waves;
+    DensityMixer mixer(waves.grid, {.damping = DampingMethod::none, .history = 3, .step = 0.5});
+    const auto mix = [&](const Amplitudes& input, const Amplitudes& residual) {
+        Amplitudes output{};
+        for (int w = 0; w < wave_count; ++w) output[w] = input[w] + residual[w];
+        const Vector<double> density = waves.density(input);
+        mixer.mix(density, waves.density(output));
+        return waves.amplitudes(density);
+    };
+    const Amplitudes newest = {0.0, 0.02, 0.01, 0.0, 0.01};
+    const Amplitudes repeated = {0.002, 0.0, 0.004, -0.001, 0.0};
+    mix({0.01, 0.0, 0.0, 0.0, 0.0}, {0.003, 0.001, 0.0, 0.0, 0.0});
+    mix({0.0, 0.01, 0.0, 0.0, 0.0}, {0.0, 0.002, 0.0, 0.005, 0.0});
+    mix({0.0, 0.0, 0.02, 0.0, 0.0}, repeated);
+    const Amplitudes mixed = mix(newest, repeated);
+    for (int w = 0; w < wave_count; ++w) {
+        REQUIRE(mixed[w] == Approx(newest[w] + 0.5 * repeated[w]).margin(1e-14));
+    }
+}
+
 TEST_CASE("mixing keeps its history when the residuals become small", "[mixer]") {
     const Waves waves;
     const Vector<double> input = waves.density({});

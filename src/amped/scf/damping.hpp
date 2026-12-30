@@ -11,11 +11,12 @@
 //     R(G) G^2 / (G^2 + k^2),   k^2 = (4 / pi) (3 pi^2 n)^(1/3).
 // Kerker's method uses the same form with a k that is chosen: G. P. Kerker, Phys. Rev. B
 // 23, 3082 (1981). Where the density varies much, as between a slab and the vacuum, k
-// depends on the place: D. Raczkowski, A. Canning and L. W. Wang, Phys. Rev. B 64, 121101
-// (2001). The screened potential v of the residual then follows from
+// depends on the place. The screened potential v of the residual then follows from
 //     (-nabla^2 + k(r)^2) v = 4 pi R,
 // and what remains of the residual is -nabla^2 v / (4 pi). For a constant k this is the
-// formula above.
+// formula above. The idea is that of D. Raczkowski, A. Canning and L. W. Wang, Phys. Rev. B 64,
+// 121101 (2001). Their equation also has the gradient term of von Weizsaecker, which is left out
+// here.
 #pragma once
 
 #include "amped/scf/half_basis.hpp"
@@ -35,14 +36,15 @@ public:
     ResidualDamping(const HalfBasis& half, DampingMethod method, double kerker_wave_vector);
 
     /// Replaces the residual by the part that remains when it is screened by electrons of the
-    /// given density. The number of electrons in it becomes zero. Overwrites the scratch of
+    /// given density. The number of electrons in it becomes zero. Returns the steps of conjugate
+    /// gradients this took, none but for local_thomas_fermi. Overwrites the scratch of
     /// the grid; `values` is scratch with one value per grid point, and may be `density`.
-    void apply(const Vector<double>& density, const Vector<Complex<double>>& residual,
-               const Vector<double>& values) const;
+    int apply(const Vector<double>& density, const Vector<Complex<double>>& residual,
+              const Vector<double>& values);
 
 private:
-    void apply_locally(const Vector<double>& density, const Vector<Complex<double>>& residual,
-                       const Vector<double>& values) const;
+    int apply_locally(const Vector<double>& density, const Vector<Complex<double>>& residual,
+                      const Vector<double>& values);
 
     const HalfBasis& half_;
     DampingMethod method_;
@@ -53,7 +55,7 @@ private:
     Vector<Complex<double>> potential_;
     Vector<Complex<double>> remainder_;
     Vector<Complex<double>> direction_;
-    Vector<Complex<double>> applied_;
+    Vector<Complex<double>> applied_;  ///< (-nabla^2 + k(r)^2) direction_
 };
 
 }  // namespace amped

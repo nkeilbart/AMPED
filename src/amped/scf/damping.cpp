@@ -57,14 +57,23 @@ void apply_screened_laplacian(const HalfBasis& half, const Vector<double>& scree
         AMPED_KERNEL(int i) { result(i) += g_squared(i) * x(i); });
 }
 
-/// sum over all G of conj(x) y / (G^2 + shift), or of conj(x) y alone if shift is zero.
-double product(const Vector<double>& g_squared, const Coefficients& x, const Coefficients& y,
-               double shift) {
+/// sum over all G of conj(x) y
+double product(const Vector<double>& g_squared, const Coefficients& x, const Coefficients& y) {
     return sum_over<double>(
         "product", extents(x.extent(0)), AMPED_KERNEL(int i, double& sum) {
             const double copies = g_squared(i) == 0 ? 1 : 2;
-            const double weight = shift == 0 ? copies : copies / (g_squared(i) + shift);
-            sum += weight * (x(i).real() * y(i).real() + x(i).imag() * y(i).imag());
+            sum += copies * (x(i).real() * y(i).real() + x(i).imag() * y(i).imag());
+        });
+}
+
+/// sum over all G of |x|^2 / (G^2 + k_squared)
+double preconditioned_norm(const Vector<double>& g_squared, double k_squared,
+                           const Coefficients& x) {
+    return sum_over<double>(
+        "preconditioned_norm", extents(x.extent(0)), AMPED_KERNEL(int i, double& sum) {
+            const double copies = g_squared(i) == 0 ? 1 : 2;
+            const double size = x(i).real() * x(i).real() + x(i).imag() * x(i).imag();
+            sum += copies * size / (g_squared(i) + k_squared);
         });
 }
 
@@ -73,12 +82,12 @@ void add(double factor, const Coefficients& x, const Coefficients& y) {
     for_each("add", extents(x.extent(0)), AMPED_KERNEL(int i) { y(i) += factor * x(i); });
 }
 
-/// direction <- remainder / (G^2 + shift) + factor * direction
-void turn(const Vector<double>& g_squared, double shift, const Coefficients& remainder,
-          double factor, const Coefficients& direction) {
+/// direction <- remainder / (G^2 + k_squared) + beta * direction
+void update_direction(const Vector<double>& g_squared, double k_squared,
+                      const Coefficients& remainder, double beta, const Coefficients& direction) {
     for_each(
-        "turn", extents(direction.extent(0)), AMPED_KERNEL(int i) {
-            direction(i) = remainder(i) / (g_squared(i) + shift) + factor * direction(i);
+        "update_direction", extents(direction.extent(0)), AMPED_KERNEL(int i) {
+            direction(i) = remainder(i) / (g_squared(i) + k_squared) + beta * direction(i);
         });
 }
 
@@ -91,9 +100,9 @@ void multiply_by_g_squared(const Vector<double>& g_squared, const Coefficients& 
 }
 
 /// remainder = residual without its part at G = 0, and potential = direction = 0
-void start(const Vector<double>& g_squared, const Coefficients& residual,
-           const Coefficients& remainder, const Coefficients& potential,
-           const Coefficients& direction) {
+void start_from_zero(const Vector<double>& g_squared, const Coefficients& residual,
+                     const Coefficients& remainder, const Coefficients& potential,
+                     const Coefficients& direction) {
     for_each(
         "start_conjugate_gradients", extents(residual.extent(0)), AMPED_KERNEL(int i) {
             remainder(i) = g_squared(i) == 0 ? Complex<double>(0) : residual(i);
@@ -117,8 +126,8 @@ ResidualDamping::ResidualDamping(const HalfBasis& half, DampingMethod method,
     }
 }
 
-void ResidualDamping::apply(const Vector<double>& density, const Coefficients& residual,
-                            const Vector<double>& values) const {
+int ResidualDamping::apply(const Vector<double>& density, const Coefficients& residual,
+                           const Vector<double>& values) {
     switch (method_) {
         case DampingMethod::none:
             screen_uniformly(half_.g_squared(), 0, residual);
@@ -131,37 +140,48 @@ void ResidualDamping::apply(const Vector<double>& density, const Coefficients& r
             screen_uniformly(half_.g_squared(), thomas_fermi_screening(mean(density)), residual);
             break;
         case DampingMethod::local_thomas_fermi:
-            apply_locally(density, residual, values);
-            break;
+            return apply_locally(density, residual, values);
     }
+    return 0;
 }
 
-/// Solves the equation for v by conjugate gradients, with the solution for a uniform density
-/// as preconditioner. The factor 4 pi is left out, as it cancels.
-void ResidualDamping::apply_locally(const Vector<double>& density, const Coefficients& residual,
-                                    const Vector<double>& values) const {
-    constexpr int most_steps = 50;
-    constexpr double tolerance = 1e-3;  // the damping need not be exact
+/// Solves A v = R with A = -nabla^2 + k(r)^2 for the potential v, by conjugate gradients. The
+/// factor 4 pi is left out, as it cancels. The preconditioner M = G^2 + (the mean of k^2) is A
+/// for a uniform density. With the remainder r = R - A v and the direction p, a step is
+///     alpha = <r|M^-1 r> / <p|A p>,   v <- v + alpha p,   r <- r - alpha A p,
+///     beta = (the new <r|M^-1 r>) / (the old one),   p <- M^-1 r + beta p.
+int ResidualDamping::apply_locally(const Vector<double>& density, const Coefficients& residual,
+                                   const Vector<double>& values) {
+    // The damping need not be exact. A long vacuum takes the most steps, since nothing screens
+    // there: about 45 for a cell of 160 bohr. Stopping early would only damp less well.
+    constexpr double tolerance = 1e-3;
+    constexpr int most_steps = 200;
 
     const auto& g_squared = half_.g_squared();
     fill_screening(density, screening_);
-    const double shift = mean(screening_);
-    start(g_squared, residual, remainder_, potential_, direction_);
+    const double mean_screening = mean(screening_);
+    if (!(mean_screening > 0)) {  // no electrons, no screening
+        screen_uniformly(g_squared, 0, residual);
+        return 0;
+    }
+    start_from_zero(g_squared, residual, remainder_, potential_, direction_);
 
-    double error = product(g_squared, remainder_, remainder_, shift);
-    const double target = tolerance * tolerance * error;
-    double turning = 0;
-    for (int step = 0; step < most_steps && error > target; ++step) {
-        turn(g_squared, shift, remainder_, turning, direction_);
+    double norm = preconditioned_norm(g_squared, mean_screening, remainder_);
+    const double target = tolerance * tolerance * norm;
+    double beta = 0;
+    int step = 0;
+    for (; step < most_steps && norm > target; ++step) {
+        update_direction(g_squared, mean_screening, remainder_, beta, direction_);
         apply_screened_laplacian(half_, screening_, direction_, values, applied_);
-        const double length = error / product(g_squared, direction_, applied_, 0);
-        add(length, direction_, potential_);
-        add(-length, applied_, remainder_);
-        const double next_error = product(g_squared, remainder_, remainder_, shift);
-        turning = next_error / error;
-        error = next_error;
+        const double alpha = norm / product(g_squared, direction_, applied_);
+        add(alpha, direction_, potential_);
+        add(-alpha, applied_, remainder_);
+        const double next_norm = preconditioned_norm(g_squared, mean_screening, remainder_);
+        beta = next_norm / norm;
+        norm = next_norm;
     }
     multiply_by_g_squared(g_squared, potential_, residual);
+    return step;
 }
 
 }  // namespace amped

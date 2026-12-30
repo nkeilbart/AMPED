@@ -89,4 +89,18 @@ TEST_CASE("residuals that repeat have no weights", "[mixer]") {
     REQUIRE(broyden_weights(overlaps_of(repeated)).empty());
 }
 
+TEST_CASE("residuals count as dependent only when rounding hides their difference", "[mixer]") {
+    const auto nearly_repeated = [](double change) {
+        Residuals residuals = {three[0], three[0]};
+        // Perpendicular to the residual, so that the length stays.
+        residuals[1][0] -= change * three[0][1];
+        residuals[1][1] += change * three[0][0];
+        return overlaps_of(residuals);
+    };
+    REQUIRE(pulay_weights(nearly_repeated(3e-8)).empty());
+    const auto weights = pulay_weights(nearly_repeated(1e-5));
+    REQUIRE(weights.size() == 2);
+    REQUIRE(sum(weights) == Approx(1));
+}
+
 }  // namespace amped::mixing_coefficients_test
