@@ -2,9 +2,10 @@
 //
 // The kinetic energy and the local potential, applied to a block of bands.
 //
-// With psi(r) = sum_G c(G) exp(i (k+G).r), these two terms of H psi are
+// With psi(r) = exp(i k.r) u(r) and u(r) = sum_G c(G) exp(i G.r), these two terms of
+// H psi are
 //     (T psi)(G) = |k+G|^2 / 2 * c(G)
-//     (V psi)(G) = (1/N) sum_r V(r) psi(r) exp(-i G.r),
+//     (V psi)(G) = (1/N) sum_r V(r) u(r) exp(-i G.r),
 // with N the number of grid points. The kinetic term is diagonal in the plane
 // waves and the local potential is diagonal on the real-space grid, so V psi is
 // formed by going to the grid, multiplying, and coming back: two FFTs per band.
@@ -27,7 +28,7 @@ namespace amped {
 
 namespace detail {
 
-/// psi(r) <- V(r) psi(r) for every band on the grid. The potential holds one
+/// u(r) <- V(r) u(r) for every band on the grid. The potential holds one
 /// value per grid point, in hartree.
 template <RealScalar Real>
 void multiply_by_potential(const Vector<double>& potential, const GridBlock<Complex<Real>>& grid) {
@@ -66,6 +67,19 @@ void collect_kinetic_and_local(const PlaneWaveBasis& basis,
         });
 }
 
+/// Sets the bands of the grid block from number `first` on to zero. A pass with fewer
+/// bands than the block holds transforms the others too, and what is left in them would
+/// grow from pass to pass until it overflows.
+template <RealScalar Real>
+void clear_unused_bands(const GridBlock<Complex<Real>>& grid, int first) {
+    const auto points = flattened(grid);
+    for_each(
+        "clear_unused_bands", extents(points.extent(0), points.extent(1) - first, points.extent(2)),
+        AMPED_KERNEL(int k, int band, int point) {
+            points(k, first + band, point) = Complex<Real>(0);
+        });
+}
+
 }  // namespace detail
 
 /// h_psi = (T + V) psi for every band of the block.
@@ -83,6 +97,9 @@ void apply_kinetic_and_local(const PlaneWaveBasis& basis, const BatchedFft<Real>
     if (h_psi.data() == psi.data()) {
         throw std::invalid_argument("apply_kinetic_and_local: h_psi must not alias psi");
     }
+    if (h_psi.layout() != psi.layout()) {
+        throw std::invalid_argument("apply_kinetic_and_local: h_psi and psi differ in shape");
+    }
     if (potential.extent(0) != grid.extent(2) * grid.extent(3) * grid.extent(4)) {
         throw std::invalid_argument("apply_kinetic_and_local: the potential does not fit the grid");
     }
@@ -94,6 +111,7 @@ void apply_kinetic_and_local(const PlaneWaveBasis& basis, const BatchedFft<Real>
         const BandRange bands{.first = first,
                               .count = std::min(bands_per_pass, band_count - first)};
         coefficients_to_grid(basis, psi, bands, grid);
+        if (bands.count < bands_per_pass) detail::clear_unused_bands(grid, bands.count);
         fft.to_real(grid);
         detail::multiply_by_potential(potential, grid);
         fft.to_reciprocal_unscaled(grid);

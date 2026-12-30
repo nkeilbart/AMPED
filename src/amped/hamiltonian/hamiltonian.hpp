@@ -11,8 +11,8 @@
 // its time.
 //
 // The Hamiltonian reads the potential from an array the caller keeps up to date, and
-// borrows its scratch from the Workspace. In double precision it owns nothing large. In
-// single precision it holds a copy of the projectors in that precision.
+// borrows its scratch from the Workspace. In double precision it shares the
+// projectors it is given. In single precision it holds a copy of them.
 #pragma once
 
 #include "amped/device/workspace.hpp"
@@ -29,6 +29,9 @@ public:
     /// `local_potential` holds one value per point of the basis's FFT grid, in
     /// hartree. The Hamiltonian keeps a handle to it, not a copy: when the
     /// caller changes the values, the next apply() uses them.
+    ///
+    /// When the projectors change, build a new Hamiltonian, and destroy the old one first:
+    /// it keeps its projectors, the largest array, alive.
     ///
     /// The basis, workspace and linear algebra must outlive the Hamiltonian.
     /// `precision` is how the matrix products of the nonlocal term are done.

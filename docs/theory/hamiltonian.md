@@ -8,10 +8,11 @@ $$H\psi = T\psi + V\psi + V_\text{nl}\psi.$$
 ## Kinetic energy and local potential
 
 The kinetic energy is diagonal in the plane waves, the local potential on the real-space
-grid:
+grid. With $\psi(\mathbf r) = e^{i\mathbf k\cdot\mathbf r}\,u(\mathbf r)$ and
+$u(\mathbf r) = \sum_{\mathbf G} c(\mathbf G)\,e^{i\mathbf G\cdot\mathbf r}$,
 
 $$(T\psi)(\mathbf G) = \tfrac12|\mathbf k+\mathbf G|^2\, c(\mathbf G), \qquad
-(V\psi)(\mathbf G) = \frac1N\sum_{\mathbf r} V(\mathbf r)\,\psi(\mathbf r)\,
+(V\psi)(\mathbf G) = \frac1N\sum_{\mathbf r} V(\mathbf r)\,u(\mathbf r)\,
 e^{-i\mathbf G\cdot\mathbf r},$$
 
 with $N$ the number of grid points. $V\psi$ costs two FFTs per band. The bands go to the

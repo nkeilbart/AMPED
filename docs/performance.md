@@ -171,9 +171,10 @@ the step at 64 MB per call described above.
 | AMPED, double, 16 bands on the grid | 42 ms | 21 ms | 21 ms | 0.33 ms |
 | Quantum ESPRESSO `h_psi`, double | | | | about 0.37 ms |
 
-The number for Quantum ESPRESSO is from an earlier run, 2.42 s for 84 calls, and an
-estimate of the bands per call. In double precision the two codes are level. Single
-precision is about twelve times faster than double. Emulated products make no difference
+The number for Quantum ESPRESSO is an estimate from an earlier run: 2.42 s in `h_psi`,
+divided by about 6,600 applications to one band. That count is derived from the number of
+FFTs in its timing report. In double precision the two codes are comparable, no more can be
+said. Single precision is about twelve times faster than double. Emulated products make no difference
 at this size.
 
 ## Which grid sizes are fast

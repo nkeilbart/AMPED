@@ -7,11 +7,13 @@
 
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace amped::hamiltonian_test {
@@ -79,12 +81,29 @@ CoefficientBlock<Complex<Real>> sample_bands(const System& system, int seed) {
     return block;
 }
 
-/// A potential on the grid of `system` with value(x) at every point of plane x.
+/// A block to write H psi to. It starts with values everywhere, padding included, so that
+/// a result that is added to them or leaves some of them standing is noticed.
+template <typename Real>
+CoefficientBlock<Complex<Real>> used_block_like(const CoefficientBlock<Complex<Real>>& psi) {
+    CoefficientBlock<Complex<Real>> block("used_block", psi.extent(0), psi.extent(1),
+                                          psi.extent(2));
+    fill("use_block", block, Complex<Real>(3, -7));
+    return block;
+}
+
+/// A potential on the grid of `system` with value(i) at every point whose index along
+/// `axis` is i.
 template <typename Value>
-Vector<double> potential_by_plane(const System& system, const Value& value) {
+Vector<double> potential_by_plane(const System& system, const Value& value, int axis = 0) {
     const GridShape& grid = system.basis.grid();
     std::vector<double> values;
-    for (int x = 0; x < grid[0]; ++x) values.insert(values.end(), grid[1] * grid[2], value(x));
+    for (int x = 0; x < grid[0]; ++x) {
+        for (int y = 0; y < grid[1]; ++y) {
+            for (int z = 0; z < grid[2]; ++z) {
+                values.push_back(value(std::array<int, 3>{x, y, z}[axis]));
+            }
+        }
+    }
     Vector<double> potential("potential", values.size());
     copy_from_host(values, potential);
     return potential;
@@ -127,7 +146,7 @@ TEMPLATE_TEST_CASE("a constant potential shifts the kinetic energy", "[hamiltoni
     const auto grid = workspace.grid_blocks.borrow();
     const BatchedFft<Real> fft(grid.view());
     const auto psi = sample_bands<Real>(system, 1);
-    CoefficientBlock<Complex<Real>> h_psi("h_psi", psi.extent(0), psi.extent(1), psi.extent(2));
+    const auto h_psi = used_block_like<Real>(psi);
 
     apply_kinetic_and_local(system.basis, fft, potential, psi, grid.view(), h_psi);
 
@@ -141,19 +160,21 @@ TEMPLATE_TEST_CASE("a constant potential shifts the kinetic energy", "[hamiltoni
 TEMPLATE_TEST_CASE("a cosine potential couples plane waves one reciprocal vector apart",
                    "[hamiltonian]", float, double) {
     using Real = TestType;
-    // V(r) = 2 v cos(b1 . r) has the two Fourier components V(+b1) = V(-b1) = v,
-    // so (V psi)(G) = v [c(G - b1) + c(G + b1)], with c = 0 outside the basis.
+    // V(r) = 2 v cos(b . r) has the two Fourier components V(+b) = V(-b) = v,
+    // so (V psi)(G) = v [c(G - b) + c(G + b)], with c = 0 outside the basis.
     const System system;
     const double strength = 0.4;
-    const int nx = system.basis.grid()[0];
+    const int axis = GENERATE(0, 1, 2);
+    const int points = system.basis.grid()[axis];
     const Vector<double> potential = potential_by_plane(
-        system, [&](int x) { return 2 * strength * std::cos(2 * std::numbers::pi * x / nx); });
+        system, [&](int i) { return 2 * strength * std::cos(2 * std::numbers::pi * i / points); },
+        axis);
 
     Workspace<Real> workspace(shape_for(system, 2));
     const auto grid = workspace.grid_blocks.borrow();
     const BatchedFft<Real> fft(grid.view());
     const auto psi = sample_bands<Real>(system, 2);
-    CoefficientBlock<Complex<Real>> h_psi("h_psi", psi.extent(0), psi.extent(1), psi.extent(2));
+    const auto h_psi = used_block_like<Real>(psi);
 
     apply_kinetic_and_local(system.basis, fft, potential, psi, grid.view(), h_psi);
 
@@ -167,8 +188,9 @@ TEMPLATE_TEST_CASE("a cosine potential couples plane waves one reciprocal vector
         }
     }
     const auto neighbour = [&](int k, int band, int g, int step) {
-        const auto found =
-            plane_wave_at[k].find({miller(k, g, 0) + step, miller(k, g, 1), miller(k, g, 2)});
+        std::array<int, 3> indices = {miller(k, g, 0), miller(k, g, 1), miller(k, g, 2)};
+        indices[axis] += step;
+        const auto found = plane_wave_at[k].find(indices);
         return found == plane_wave_at[k].end() ? Complex<Real>(0)
                                                : psi_host(k, band, found->second);
     };
@@ -237,6 +259,100 @@ TEMPLATE_TEST_CASE("the nonlocal term matches the direct sum over projectors", "
     });
 }
 
+TEMPLATE_TEST_CASE("the Hamiltonian is the sum of its terms", "[hamiltonian]", float, double) {
+    using Real = TestType;
+    // The scratch has room for more bands than there are, on the grid and in the projections.
+    const System system;
+    const Vector<double> potential =
+        potential_by_plane(system, [](int x) { return 0.1 * (x % 3) - 0.2; });
+    WorkspaceShape shape = shape_for(system, band_count + 3);
+    shape.bands = band_count + 2;
+    Workspace<Real> workspace(shape);
+    LinearAlgebra linear_algebra(band_count);
+    const auto psi = sample_bands<Real>(system, 9);
+
+    const auto sum = used_block_like<Real>(psi);
+    {
+        const auto grid = workspace.grid_blocks.borrow();
+        const auto projections = workspace.projection_batches.borrow();
+        const auto coupled = workspace.projection_batches.borrow();
+        const BatchedFft<Real> fft(grid.view());
+        apply_kinetic_and_local(system.basis, fft, potential, psi, grid.view(), sum);
+        NonlocalTerm<Real>(system.projectors)
+            .add_to(linear_algebra, ProductPrecision::native, psi, projections.view(),
+                    coupled.view(), sum);
+    }
+
+    const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, potential, workspace,
+                                        linear_algebra);
+    const auto h_psi = used_block_like<Real>(psi);
+    hamiltonian.apply(psi, h_psi);
+
+    const auto expected = host_copy(sum);
+    require_block_equals(host_copy(h_psi),
+                         [&](int k, int band, int g) { return expected(k, band, g); });
+}
+
+TEST_CASE("without projectors only the kinetic and the local term are left", "[hamiltonian]") {
+    const System system;
+    const NonlocalProjectors no_projectors(system.basis, Atoms({0}, {{0, 0, 0}}),
+                                           {testing::empty_pseudopotential(10.0, 2001)});
+    REQUIRE(no_projectors.count() == 0);
+    const double shift = -0.75;
+    const Vector<double> potential = potential_by_plane(system, [&](int) { return shift; });
+    WorkspaceShape shape = shape_for(system, 2);
+    shape.projectors = 0;
+    Workspace<double> workspace(shape);
+    LinearAlgebra linear_algebra(band_count);
+    const Hamiltonian<double> hamiltonian(system.basis, no_projectors, potential, workspace,
+                                          linear_algebra);
+    const auto psi = sample_bands<double>(system, 10);
+    const auto h_psi = used_block_like<double>(psi);
+    hamiltonian.apply(psi, h_psi);
+
+    const auto psi_host = host_copy(psi);
+    const auto kinetic = host_copy(system.basis.kinetic_energy());
+    require_block_equals(host_copy(h_psi), [&](int k, int band, int g) {
+        return (kinetic(k, g) + shift) * psi_host(k, band, g);
+    });
+}
+
+TEST_CASE("a block for the result with too few bands is refused", "[hamiltonian]") {
+    const System system;
+    const Vector<double> potential = potential_by_plane(system, [](int) { return 1.0; });
+    Workspace<double> workspace(shape_for(system, 2));
+    LinearAlgebra linear_algebra(band_count);
+    const Hamiltonian<double> hamiltonian(system.basis, system.projectors, potential, workspace,
+                                          linear_algebra);
+    const auto psi = sample_bands<double>(system, 11);
+    const CoefficientBlock<Complex<double>> too_small("too_small", psi.extent(0), band_count - 1,
+                                                      psi.extent(2));
+    REQUIRE_THROWS_AS(hamiltonian.apply(psi, too_small), std::invalid_argument);
+    REQUIRE_THROWS_AS(hamiltonian.apply(psi, psi), std::invalid_argument);
+}
+
+TEMPLATE_TEST_CASE("unused bands of the grid scratch do not overflow", "[hamiltonian]", float,
+                   double) {
+    using Real = TestType;
+    const System system;
+    const Vector<double> potential = potential_by_plane(system, [](int) { return -0.3; });
+    Workspace<Real> workspace(shape_for(system, band_count + 1));
+    const auto grid = workspace.grid_blocks.borrow();
+    fill("use_grid", grid.view(), Complex<Real>(1));
+    const BatchedFft<Real> fft(grid.view());
+    const auto psi = sample_bands<Real>(system, 12);
+    const auto h_psi = used_block_like<Real>(psi);
+    apply_kinetic_and_local(system.basis, fft, potential, psi, grid.view(), h_psi);
+
+    const auto points = flattened(grid.view());
+    const auto left = max_over<Real>(
+        "left_in_unused_band", extents(points.extent(0), points.extent(2)),
+        AMPED_KERNEL(int k, int point, Real& largest) {
+            largest = Kokkos::max(largest, Kokkos::abs(points(k, band_count, point)));
+        });
+    REQUIRE(left == 0);
+}
+
 TEMPLATE_TEST_CASE("the Hamiltonian is Hermitian", "[hamiltonian]", float, double) {
     using Real = TestType;
     using S = Complex<Real>;
@@ -250,7 +366,7 @@ TEMPLATE_TEST_CASE("the Hamiltonian is Hermitian", "[hamiltonian]", float, doubl
     const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, potential, workspace,
                                         linear_algebra);
     const auto psi = sample_bands<Real>(system, 5);
-    CoefficientBlock<S> h_psi("h_psi", psi.extent(0), psi.extent(1), psi.extent(2));
+    const auto h_psi = used_block_like<Real>(psi);
     hamiltonian.apply(psi, h_psi);
 
     // <psi_i | H psi_j> must equal the conjugate of <psi_j | H psi_i>.
@@ -284,7 +400,7 @@ TEMPLATE_TEST_CASE("the result does not depend on how many bands go on the grid 
         Workspace<Real> workspace(shape_for(system, fft_bands));
         const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, potential, workspace,
                                             linear_algebra);
-        CoefficientBlock<Complex<Real>> h_psi("h_psi", psi.extent(0), psi.extent(1), psi.extent(2));
+        const auto h_psi = used_block_like<Real>(psi);
         hamiltonian.apply(psi, h_psi);
         return host_copy(h_psi);
     };
@@ -308,7 +424,7 @@ TEST_CASE("single precision agrees with double precision", "[hamiltonian]") {
         const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, potential, workspace,
                                             linear_algebra);
         const auto psi = sample_bands<Real>(system, 7);
-        CoefficientBlock<Complex<Real>> h_psi("h_psi", psi.extent(0), psi.extent(1), psi.extent(2));
+        const auto h_psi = used_block_like<Real>(psi);
         hamiltonian.apply(psi, h_psi);
         return host_copy(h_psi);
     };
@@ -330,7 +446,7 @@ TEMPLATE_TEST_CASE("applying the Hamiltonian does not allocate or copy", "[hamil
     const Hamiltonian<Real> hamiltonian(system.basis, system.projectors, potential, workspace,
                                         linear_algebra);
     const auto psi = sample_bands<Real>(system, 8);
-    CoefficientBlock<Complex<Real>> h_psi("h_psi", psi.extent(0), psi.extent(1), psi.extent(2));
+    const auto h_psi = used_block_like<Real>(psi);
 
     AllocationCounter counter;
     for (int repetition = 0; repetition < 3; ++repetition) hamiltonian.apply(psi, h_psi);
