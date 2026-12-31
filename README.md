@@ -12,9 +12,10 @@ on Kokkos and designed for GPUs. It has two goals of equal weight:
 
 ## Status
 
-Step 1 of the build order: the device layer (arrays, parallel loops, batched
-FFTs, dense linear algebra, scratch memory) with its tests. No physics yet. The
-design and the build order are in [docs/design.md](docs/design.md), timings in
+Under construction. There so far: the device layer (arrays, parallel loops, batched
+FFTs, dense linear algebra, scratch memory), the plane-wave basis, and a reader for
+norm-conserving pseudopotential files. It cannot run a calculation yet. The design and
+the build order are in [docs/design.md](docs/design.md), timings in
 [docs/performance.md](docs/performance.md).
 
 ## Building
@@ -68,6 +69,7 @@ scripts/lint.sh --fix --changed  # static checks only on what the uncommitted wo
 |---|---|
 | `src/amped/device/` | The device layer: arrays, parallel loops, FFTs and linear algebra; the only code that calls vendor libraries |
 | `src/amped/basis/` | Cell, k-points, FFT grid, plane waves, and moving bands to and from the grid |
+| `src/amped/pseudopotential_reader/` | Reader for pseudopotential files (UPF); needs only the C++ standard library |
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |
 | `cmake/`, `scripts/` | Build support |

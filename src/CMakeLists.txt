@@ -20,6 +20,14 @@ target_link_libraries(amped_basis PUBLIC amped_device)
 target_compile_definitions(
   amped_basis PUBLIC AMPED_DEFAULT_GRID_CHOICE=${AMPED_DEFAULT_GRID_CHOICE})
 
+# The pseudopotential file reader. It stands alone: it needs only the C++ standard
+# library, so it links to nothing.
+add_library(
+  amped_pseudopotential_reader
+  amped/pseudopotential_reader/upf.cpp
+  amped/pseudopotential_reader/xml_reader.cpp)
+target_include_directories(amped_pseudopotential_reader PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
 # Unit tests sit next to the code they test, as <name>.test.cpp.
 if(AMPED_BUILD_TESTS)
   add_executable(
@@ -35,8 +43,11 @@ if(AMPED_BUILD_TESTS)
     amped/basis/fft_grid.test.cpp
     amped/basis/kpoints.test.cpp
     amped/basis/plane_waves.test.cpp
-    amped/basis/transfer.test.cpp)
-  target_link_libraries(amped_tests PRIVATE amped_basis amped_device Catch2::Catch2)
+    amped/basis/transfer.test.cpp
+    amped/pseudopotential_reader/upf.test.cpp
+    amped/pseudopotential_reader/xml_reader.test.cpp)
+  target_link_libraries(amped_tests PRIVATE amped_basis amped_device amped_pseudopotential_reader
+                                            Catch2::Catch2)
   if(AMPED_UNITY_TESTS)
     set_target_properties(amped_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE
                                                  ${AMPED_UNITY_TESTS_BATCH})
