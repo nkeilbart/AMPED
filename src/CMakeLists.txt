@@ -28,6 +28,14 @@ add_library(
   amped/pseudopotential_reader/xml_reader.cpp)
 target_include_directories(amped_pseudopotential_reader PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+# The pseudopotentials in the plane-wave basis: local potential and projectors.
+add_library(
+  amped_pseudopotential
+  amped/pseudopotential/local_potential.cpp
+  amped/pseudopotential/projectors.cpp
+  amped/pseudopotential/radial.cpp)
+target_link_libraries(amped_pseudopotential PUBLIC amped_basis amped_pseudopotential_reader)
+
 # Unit tests sit next to the code they test, as <name>.test.cpp.
 if(AMPED_BUILD_TESTS)
   add_executable(
@@ -39,14 +47,19 @@ if(AMPED_BUILD_TESTS)
     amped/device/parallel.test.cpp
     amped/device/workspace.test.cpp
     amped/device/no_allocation.test.cpp
+    amped/basis/atoms.test.cpp
     amped/basis/cell.test.cpp
     amped/basis/fft_grid.test.cpp
     amped/basis/kpoints.test.cpp
     amped/basis/plane_waves.test.cpp
     amped/basis/transfer.test.cpp
+    amped/pseudopotential/local_potential.test.cpp
+    amped/pseudopotential/projectors.test.cpp
+    amped/pseudopotential/radial.test.cpp
+    amped/pseudopotential/spherical_harmonics.test.cpp
     amped/pseudopotential_reader/upf.test.cpp
     amped/pseudopotential_reader/xml_reader.test.cpp)
-  target_link_libraries(amped_tests PRIVATE amped_basis amped_device amped_pseudopotential_reader
+  target_link_libraries(amped_tests PRIVATE amped_pseudopotential amped_basis amped_device amped_pseudopotential_reader
                                             Catch2::Catch2)
   if(AMPED_UNITY_TESTS)
     set_target_properties(amped_tests PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE

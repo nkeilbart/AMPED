@@ -83,6 +83,11 @@ using CoefficientBlock = Kokkos::View<S***, Kokkos::LayoutRight, MemorySpace>;
 template <typename S>
 using GridBlock = Kokkos::View<S*****, Kokkos::LayoutRight, MemorySpace>;
 
+/// A rectangular table of values, for data that is none of the others. Indexed
+/// (row, column); what the rows and columns are is stated where it is used.
+template <typename T>
+using Table = Kokkos::View<T**, Kokkos::LayoutRight, MemorySpace>;
+
 /// One value per plane wave at each k-point. Indexed (k-point, plane wave).
 template <typename T>
 using PlaneWaveTable = Kokkos::View<T**, Kokkos::LayoutRight, MemorySpace>;
