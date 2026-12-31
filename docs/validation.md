@@ -1,0 +1,30 @@
+# Validation
+
+What has been compared with another code, and how it came out. The approach is described
+in [the design](design.md#11-validation). The other code is Quantum ESPRESSO 7.6, given
+the same cell, cutoff and pseudopotential file.
+
+| What | System | Result |
+|---|---|---|
+| Number of plane waves of the density and at each k-point | fcc silicon, a hexagonal cell, two skewed cells | Same counts |
+| FFT grid | The same | Same, when the smallest grid is rounded up by the rule of Quantum ESPRESSO |
+| Contents of pseudopotential files | 13 norm-conserving files, ten from ONCVPSP and three from `ld1.x`; four have a core density | All 112,469 numbers identical |
+
+The first two are unit tests, in `src/amped/basis/plane_waves.test.cpp`. They compare
+with numbers that `pw.x` printed. To run only the tests of this kind:
+
+```sh
+build-cpu/src/amped_tests "[validation]"
+```
+
+The third cannot be repeated from this repository. It was a separate program that calls
+the reader of Quantum ESPRESSO.
+
+## Known differences
+
+- **A cutoff exactly on a group of equivalent plane waves:** AMPED takes the whole group.
+  Quantum ESPRESSO compares without a tolerance, so rounding can split it.
+- **Weights of the k-points:** they sum to one in AMPED and to two in Quantum ESPRESSO,
+  which counts the two spins there.
+- **Grid sizes:** Quantum ESPRESSO allows the factors 2, 3 and 5; AMPED also allows 7, and
+  prefers sizes with a fast FFT.

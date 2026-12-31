@@ -120,7 +120,8 @@ Memory rules:
 - Functions write into storage the caller provides and never return new arrays.
 - Slices are subviews; work blocks rotate by swapping handles.
 - Only scalars return to the host during the SCF loop.
-- A test fails if one SCF iteration performs any allocation or deep copy.
+- Tests fail if a component of the SCF loop allocates or makes a deep copy. So far they
+  cover the device layer and the transfers to and from the grid.
 
 ## 8. Readability rules
 
@@ -147,14 +148,15 @@ emulated double precision, so the device layer would need direct vendor calls
 anyway, and leaving it out shortens the build.
 
 We found no existing pseudopotential reader that reads the PAW sections of UPF
-files and can be used on its own, so there is one here.
+files and can be used on its own, so AMPED has its own. It reads norm-conserving files
+so far; ultrasoft and PAW are planned.
 
 ## 10. Build order
 
 | Step | Content |
 |---|---|
 | 1 | Device layer, workspace, allocation test (done) |
-| 2 | Ground states with norm-conserving pseudopotentials: batched kernel, Chebyshev solver, mixing, symmetry |
+| 2 | Ground states with norm-conserving pseudopotentials: plane-wave basis (done), pseudopotential files (done), batched kernel, Chebyshev solver, mixing, symmetry |
 | 3 | Forces, stress, collinear spin, metals, relaxation of atoms and cell |
 | 4 | Mixed precision, gamma-point calculations, real-space projectors |
 | 5 | Ultrasoft, then PAW |

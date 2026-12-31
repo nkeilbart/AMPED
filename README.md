@@ -20,33 +20,16 @@ the build order are in [docs/design.md](docs/design.md), timings in
 
 ## Building
 
-Requirements: CMake 3.27 or newer, Ninja, a C++20 compiler, and either
-
-- **GPU:** the CUDA toolkit 13.0 Update 2 or newer with cuFFT, cuBLAS and cuSOLVER
-  (tested with 13.4; older ones lack emulated double precision), or
-- **CPU:** BLAS, LAPACK, and FFTW in single and double precision.
-
-Kokkos, kokkos-fft and Catch2 are downloaded and built with the project.
+With the CUDA toolkit (13.0 Update 2 or newer), or for the CPU with BLAS, LAPACK and
+FFTW:
 
 ```sh
-# GPU
-cmake --preset cuda
+cmake --preset cuda            # or cpu
 cmake --build build-cuda
 ctest --preset cuda
-
-# CPU reference build
-scripts/install_fftw.sh        # only if FFTW is not installed; builds into .deps/
-cmake --preset cpu
-cmake --build build-cpu
-ctest --preset cpu
 ```
 
-The FFT grid is chosen for speed and can be slightly larger than necessary. To
-always take the smallest grid that fits, as most plane-wave codes do, add
-`-DAMPED_DEFAULT_GRID_CHOICE=smallest` to the `cmake --preset` line.
-
-Paths that are specific to one machine (where CUDA or BLAS live) belong in
-`CMakeUserPresets.json`, which is not tracked.
+[docs/building.md](docs/building.md) has the requirements and the options.
 
 ## Tests and code style
 
@@ -63,6 +46,16 @@ scripts/lint.sh --fix            # reformat in place, then report
 scripts/lint.sh --fix --changed  # static checks only on what the uncommitted work affects
 ```
 
+## Documentation
+
+The files in `docs/` are published at <https://nkeilbart.github.io/AMPED/>. To build the
+site locally:
+
+```sh
+pip install -r docs/requirements.txt
+sphinx-build -W --keep-going docs build-docs
+```
+
 ## Layout
 
 | Path | Content |
@@ -73,7 +66,7 @@ scripts/lint.sh --fix --changed  # static checks only on what the uncommitted wo
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |
 | `cmake/`, `scripts/` | Build support |
-| `docs/` | Design and measurements |
+| `docs/` | The documentation site: theory, validation, measurements, design |
 
 Unit tests sit next to the code they test, as `<name>.test.cpp`.
 
