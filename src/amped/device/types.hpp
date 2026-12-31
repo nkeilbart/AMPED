@@ -83,9 +83,30 @@ using CoefficientBlock = Kokkos::View<S***, Kokkos::LayoutRight, MemorySpace>;
 template <typename S>
 using GridBlock = Kokkos::View<S*****, Kokkos::LayoutRight, MemorySpace>;
 
+/// One value per plane wave at each k-point. Indexed (k-point, plane wave).
+template <typename T>
+using PlaneWaveTable = Kokkos::View<T**, Kokkos::LayoutRight, MemorySpace>;
+
+/// A few values per plane wave at each k-point, for example the three Miller
+/// indices. Indexed (k-point, plane wave, component).
+template <typename T>
+using PlaneWaveVectorTable = Kokkos::View<T***, Kokkos::LayoutRight, MemorySpace>;
+
 // --- Parts of arrays --------------------------------------------------------
 //
 // These name a part of an array. Nothing is allocated or copied.
+
+/// A grid block with the three grid axes merged into one, so that a grid point is
+/// addressed by the single index (x * ny + y) * nz + z. Indexed (k-point, band,
+/// grid point). The block must be contiguous; any other is refused.
+template <typename S>
+CoefficientBlock<S> flattened(const GridBlock<S>& grid) {
+    if (!grid.span_is_contiguous()) {
+        throw std::invalid_argument("flattened: the grid block is not contiguous");
+    }
+    const auto points = grid.extent(2) * grid.extent(3) * grid.extent(4);
+    return CoefficientBlock<S>(grid.data(), grid.extent(0), grid.extent(1), points);
+}
 
 /// The bands of one k-point.
 template <typename S>

@@ -40,6 +40,10 @@ cmake --build build-cpu
 ctest --preset cpu
 ```
 
+The FFT grid is chosen for speed and can be slightly larger than necessary. To
+always take the smallest grid that fits, as most plane-wave codes do, add
+`-DAMPED_DEFAULT_GRID_CHOICE=smallest` to the `cmake --preset` line.
+
 Paths that are specific to one machine (where CUDA or BLAS live) belong in
 `CMakeUserPresets.json`, which is not tracked.
 
@@ -63,6 +67,7 @@ scripts/lint.sh --fix --changed  # static checks only on what the uncommitted wo
 | Path | Content |
 |---|---|
 | `src/amped/device/` | The device layer: arrays, parallel loops, FFTs and linear algebra; the only code that calls vendor libraries |
+| `src/amped/basis/` | Cell, k-points, FFT grid, plane waves, and moving bands to and from the grid |
 | `src/amped/testing/` | Test entry point and shared test helpers |
 | `benchmarks/` | Timing programs |
 | `cmake/`, `scripts/` | Build support |

@@ -125,3 +125,56 @@ The batched solver gives the same eigenvalues (to 1e-15 in double) and is 5 to
 than the plain solver, and below a dimension of about 200 the CPU is faster
 than the GPU by a few milliseconds at most. The batched Cholesky factorization
 gains similarly: 32 matrices of dimension 128 take 0.27 ms against 4.8 ms.
+
+## Bands from coefficients to the grid and back
+
+`benchmarks/basis.cpp`, the cases with 16.8 million grid points:
+
+| Part | Single | Double |
+|---|---|---|
+| Coefficients to grid | 0.18 to 0.20 ms | 0.35 to 0.38 ms |
+| Two FFTs, unscaled | 0.95 to 0.98 ms | 4.5 to 7.9 ms |
+| Grid to coefficients, with 1/N | 0.01 ms | 0.01 to 0.02 ms |
+| Whole trip | 1.1 to 1.2 ms | 4.9 to 8.2 ms |
+| Whole trip with a local potential | 1.5 ms | 5.5 to 8.9 ms |
+
+Almost all of "coefficients to grid" is clearing the grid first.
+
+Compared with Quantum ESPRESSO 7.6 (GPU build, same card): 64-atom
+silicon, 25 Ry, 72^3 grid, 17,845 plane waves, 128 bands, one k-point. QE's
+`vloc_psi` does this trip with the potential for 16 bands per call, in double
+precision. Its timing report gives 1.20 s for about 414 such calls, 2.9 ms per
+call. The number of calls is derived from the `fftw` count, and not every call
+holds a full 16 bands, so per band it is 0.18 to 0.22 ms.
+
+| 16 bands, trip with potential | Per call | Per band |
+|---|---|---|
+| QE `vloc_psi`, double | 2.9 ms | 0.18 to 0.22 ms |
+| AMPED, double | 2.6 ms | 0.16 ms |
+| AMPED, single | 0.31 ms | 0.019 ms |
+
+In double precision the two are close, as expected: both spend the time in the
+same cuFFT. The gain is in single precision, about ten times per band. With all
+128 bands in one call AMPED takes 20.5 ms in double (0.16 ms per band) but
+7.2 ms in single (0.056 ms per band), slower per band than calls of 16: this is
+the step at 64 MB per call described above.
+
+## Which grid sizes are fast
+
+FFT time is not proportional to the number of grid points. A sweep over every
+grid size (`benchmarks/fft_sizes.cpp`) shows that in double precision the time
+per point differs by up to a factor of two between neighbouring sizes with
+factors 2, 3, 5 and 7, reproducibly and independent of batch size: 64 costs
+0.36 ns per point against 0.49 for 63, 80 costs 0.39 against 0.70 for 75, and
+100 costs 0.42 against 0.80 for 98. `fft_grid_for` therefore picks the grid with
+the lowest estimated FFT time from the measured table in
+`basis/fft_size_costs.hpp`, not the smallest that fits. The table is from cuFFT
+on the RTX 5080 and is used on every backend, so that a calculation gets the
+same grid wherever it runs. `GridChoice::smallest`, or building with
+`-DAMPED_DEFAULT_GRID_CHOICE=smallest`, gives the smallest grid with factors 2, 3,
+5 and 7 instead; a grid can also be passed to the basis directly.
+
+In single precision the time per point is about the same, 0.05 ns, for almost all
+of these sizes. A grid larger than necessary then only costs time and memory, up to
+about a quarter more. The default is a choice for double precision; whether it is
+right for calculations that do most of their FFTs in single is an open question.
