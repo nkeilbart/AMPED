@@ -311,20 +311,21 @@ which needs as many iterations, and 3, which needs more.
 
 ## Symmetry
 
-`benchmarks/silicon_kpoints.cpp`, silicon ground states in double precision, time of the
-self-consistent loop:
+`benchmarks/silicon_kpoints.cpp`, silicon ground states, time of the self-consistent loop:
 
-| | All k-points | Reduced by symmetry | Quantum ESPRESSO, reduced |
-|---|---|---|---|
-| 2 atoms, 4 x 4 x 4 | 0.55 s (64) | 0.35 s (8) | 1.4 s |
-| 2 atoms, 8 x 8 x 8 | 3.7 s (512) | 0.46 s (29) | 4.7 s |
-| 8 atoms, 4 x 4 x 4 | 7.6 s (64) | 1.6 s (10) | 4.4 s |
+| | All k-points, mixed | Reduced, mixed | All k-points, double | Reduced, double | Quantum ESPRESSO, reduced |
+|---|---|---|---|---|---|
+| 2 atoms, 4 x 4 x 4 | 0.36 s (64) | 0.32 s (8) | 0.66 s (64) | 0.46 s (8) | 1.4 s |
+| 2 atoms, 8 x 8 x 8 | 2.5 s (512) | 0.41 s (29) | 4.7 s (512) | 0.62 s (29) | 4.7 s |
+| 8 atoms, 4 x 4 x 4 | 1.5 s (64) | 0.62 s (10) | 3.6 s (64) | 1.4 s (10) | 4.4 s |
 
 The numbers of k-points are in brackets. AMPED stops at a density change of 1e-7 per electron and
-Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy.
+Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy. All times include the 0.3 to
+0.4 s that the CUDA libraries take to start.
 
-In mixed precision the 512 k-points take 1.2 s instead of 3.7 s. Runs shorter than about half a
-second gain nothing, because the CUDA libraries take 0.4 s to start.
+With very many k-points of a tiny cell the Davidson solver is slower than the Chebyshev filter, which takes
+1.2 s in mixed precision for the 512 k-points and 3.7 s in double. The likely reason is that the
+Davidson solver inverts a small matrix per k-point, one after another, four times per iteration.
 
 Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves (64 silicon atoms at
 25 Ry), once per iteration. It

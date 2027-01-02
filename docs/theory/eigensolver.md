@@ -74,6 +74,10 @@ In double precision remain one application of $H$, the small eigenproblem and th
 and the corrections. The bands converge as far as with everything in double precision, in as many
 iterations.
 
+Until they have converged, the bands are slightly less orthonormal than in double precision. The
+deviation grows with the square of the corrections: in a cell of 8 silicon atoms it was 1e-5 in the first
+iteration, 2e-8 in the fourth and 5e-13 at convergence.
+
 The residual reported is that before the last correction, since the final one would need more
 products of whole blocks.
 
