@@ -97,11 +97,14 @@ public:
         : BandSolver<Real>(hamiltonian, workspace, linear_algebra, precision),
           bands_(bands),
           start_(hamiltonian.basis().kpoints().count(), bands, 1),
+          all_(bands, hamiltonian.basis().kpoints().count()),
           corrections_(std::in_place, hamiltonian, workspace, linear_algebra, bands,
                        detail::corrections_that_fit(hamiltonian.basis(), bands, options),
                        precision),
           rotation_("amped::DavidsonSolver::rotation", bands, bands,
-                    hamiltonian.basis().kpoints().count()) {}
+                    hamiltonian.basis().kpoints().count()) {
+        all_.select_all();
+    }
 
     /// Uses `corrector` from now on in place of a CorrectionSpace in the precision of the bands,
     /// whose memory is freed.
@@ -110,8 +113,9 @@ public:
         corrections_.reset();
     }
 
-    /// Improves the bands by all corrections. Returns the residual before the last one: that of
-    /// the final bands is lower, but would take more products of whole blocks to find.
+    /// Improves the bands, those that are finished (see finish_bands_below) by fewer corrections.
+    /// Returns the residual, of each band as it was before its last correction: that of the
+    /// final bands is lower, but would take more products of whole blocks to find.
     double iterate(Block& psi, const Eigenvalues& eigenvalues) override {
         this->require_usable(psi);
         if (std::cmp_not_equal(psi.extent(1), bands_) ||
@@ -126,7 +130,8 @@ public:
         const BandsToCorrect<Real> bands{.eigenvalues = eigenvalues,
                                          .rotation = rotation_,
                                          .highest_energy = this->upper_bound(),
-                                         .weights = this->residual_weights()};
+                                         .weights = this->residual_weights(),
+                                         .finished_below = this->finished_below()};
         const double residual = corrections_ ? corrections_->improve(psi, residuals, bands)
                                              : corrector_(psi, residuals, bands);
 
@@ -152,13 +157,14 @@ private:
         const Block& h_psi = h_psi_scratch.view();
         this->hamiltonian().apply(psi, h_psi);
 
+        start_.start();
         linear_algebra.overlap_each<S>(psi, psi, rotation_, precision);
         start_.set_overlaps(0, 0, rotation_);
         linear_algebra.overlap_each<S>(psi, h_psi, rotation_, precision);
         start_.set_hamiltonian(0, 0, rotation_);
-        start_.solve(linear_algebra, 1, this->upper_bound());
+        start_.solve(linear_algebra, this->upper_bound());
         detail::copy_leading(start_.eigenvalues(), eigenvalues);
-        start_.coefficients_of(0, rotation_);
+        start_.coefficients_of(0, all_.selected(), rotation_);
 
         linear_algebra.rotate_each<S>(psi, rotation_, scratch.view(), precision);
         scratch.exchange(psi);
@@ -169,6 +175,7 @@ private:
 
     int bands_;
     SubspaceProblem<Real> start_;
+    BandSelection all_;
     std::optional<CorrectionSpace<Real>> corrections_;
     /// Used if there are no `corrections_`.
     Corrector corrector_;

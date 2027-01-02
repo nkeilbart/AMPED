@@ -151,6 +151,55 @@ cublasStatus_t solve_right_upper(cublasHandle_t blas, int rows, int columns,
                        reinterpret_cast<cuDoubleComplex*>(b), b_stride);
 }
 
+cublasSideMode_t side_of(InverseSide side) {
+    return side == InverseSide::right ? CUBLAS_SIDE_RIGHT : CUBLAS_SIDE_LEFT;
+}
+
+/// The adjoint of a real matrix is its transpose: cuBLAS takes CUBLAS_OP_C for both.
+cublasOperation_t operation_of(InverseSide side) {
+    return side == InverseSide::left_adjoint ? CUBLAS_OP_C : CUBLAS_OP_N;
+}
+
+// The same for `count` pairs of matrices, given as arrays of pointers to them. Each multiplies
+// every b by the inverse of its r, on the side that `side` names.
+cublasStatus_t solve_each(cublasHandle_t blas, InverseSide side, int rows, int columns,
+                          const float* const* r, int r_stride, float* const* b, int b_stride,
+                          int count) {
+    const float one = 1;
+    return cublasStrsmBatched(blas, side_of(side), CUBLAS_FILL_MODE_UPPER, operation_of(side),
+                              CUBLAS_DIAG_NON_UNIT, rows, columns, &one, r, r_stride, b, b_stride,
+                              count);
+}
+
+cublasStatus_t solve_each(cublasHandle_t blas, InverseSide side, int rows, int columns,
+                          const double* const* r, int r_stride, double* const* b, int b_stride,
+                          int count) {
+    const double one = 1;
+    return cublasDtrsmBatched(blas, side_of(side), CUBLAS_FILL_MODE_UPPER, operation_of(side),
+                              CUBLAS_DIAG_NON_UNIT, rows, columns, &one, r, r_stride, b, b_stride,
+                              count);
+}
+
+cublasStatus_t solve_each(cublasHandle_t blas, InverseSide side, int rows, int columns,
+                          const Complex<float>* const* r, int r_stride, Complex<float>* const* b,
+                          int b_stride, int count) {
+    const cuComplex one = {1, 0};
+    return cublasCtrsmBatched(blas, side_of(side), CUBLAS_FILL_MODE_UPPER, operation_of(side),
+                              CUBLAS_DIAG_NON_UNIT, rows, columns, &one,
+                              reinterpret_cast<const cuComplex* const*>(r), r_stride,
+                              reinterpret_cast<cuComplex* const*>(b), b_stride, count);
+}
+
+cublasStatus_t solve_each(cublasHandle_t blas, InverseSide side, int rows, int columns,
+                          const Complex<double>* const* r, int r_stride, Complex<double>* const* b,
+                          int b_stride, int count) {
+    const cuDoubleComplex one = {1, 0};
+    return cublasZtrsmBatched(blas, side_of(side), CUBLAS_FILL_MODE_UPPER, operation_of(side),
+                              CUBLAS_DIAG_NON_UNIT, rows, columns, &one,
+                              reinterpret_cast<const cuDoubleComplex* const*>(r), r_stride,
+                              reinterpret_cast<cuDoubleComplex* const*>(b), b_stride, count);
+}
+
 // Nor has cuSOLVER a type-generic batched Cholesky factorization. Each of these
 // factorizes `count` n x n matrices, given as an array of pointers to them.
 cusolverStatus_t factorize_each(cusolverDnHandle_t solver, int n, float** matrices, int lda,
@@ -189,12 +238,12 @@ int worst_status(const Vector<int>& status, int count) {
 }
 
 /// Writes the address at which each matrix of the batch starts.
-template <Scalar S>
+template <typename S>
 void fill_matrix_pointers(const Vector<std::uintptr_t>& pointers, const ColumnMajor<S>& matrices,
                           int count) {
     for_each(
         "amped::LinearAlgebra::fill_matrix_pointers", extents(count), AMPED_KERNEL(int index) {
-            S* const start = matrices.first + index * matrices.matrix_distance;
+            const S* const start = matrices.first + index * matrices.matrix_distance;
             pointers(index) = reinterpret_cast<std::uintptr_t>(start);
         });
 }
@@ -242,6 +291,7 @@ struct LinearAlgebra::Backend {
 
     /// Where each matrix of a batch starts, for the routines that want pointers.
     Vector<std::uintptr_t> matrix_pointers;
+    Vector<std::uintptr_t> factor_pointers;
 
     /// Memory handed to cuBLAS for emulated products. Empty turns emulation off.
     Bytes emulation_workspace;
@@ -297,6 +347,8 @@ void LinearAlgebra::Backend::reserve_solver_scratch(int n, int count) {
     status = Vector<int>("amped::LinearAlgebra::status", count);
     matrix_pointers =
         Vector<std::uintptr_t>(uninitialized("amped::LinearAlgebra::pointers"), count);
+    factor_pointers =
+        Vector<std::uintptr_t>(uninitialized("amped::LinearAlgebra::factor_pointers"), count);
 
     // The scratch queries take pointers but read only the sizes: one matrix of the
     // largest scalar type serves them all, also the query for a batch.
@@ -504,17 +556,6 @@ void LinearAlgebra::multiply_each(Input<DenseMatrixBatch<const S>> left,
 }
 
 template <Scalar S>
-void LinearAlgebra::multiply_adjoint_each(Input<DenseMatrixBatch<const S>> left,
-                                          Input<DenseMatrixBatch<const S>> right,
-                                          DenseMatrixBatch<S> product, int columns,
-                                          ProductPrecision precision) {
-    detail::require_adjoint_products_fit(left, right, product, columns);
-    backend_->multiply<S>(adjoint<S>(), detail::adjoint_product_shape(left, columns),
-                          column_major(left), column_major(right), column_major(product),
-                          Keep::nothing, precision);
-}
-
-template <Scalar S>
 void LinearAlgebra::cholesky(DenseMatrix<S> matrix) {
     Backend& backend = *backend_;
     detail::require_square("cholesky", matrix, backend.max_dimension);
@@ -554,6 +595,24 @@ void LinearAlgebra::solve_upper_triangular(Input<DenseMatrix<const S>> factor, B
     check(solve_right_upper(backend_->blas, coefficients, band_count, factor.data(),
                             leading_dimension(factor), bands.data(), leading_dimension(bands)),
           "solve_upper_triangular");
+}
+
+template <Scalar S>
+void LinearAlgebra::apply_inverse_each(Input<DenseMatrixBatch<const S>> factors, InverseSide side,
+                                       DenseMatrixBatch<S> matrices, int columns) {
+    Backend& backend = *backend_;
+    detail::require_inverses_fit(factors, side == InverseSide::right, matrices, columns);
+    detail::require_batch_fits("apply_inverse_each", matrices, backend.max_matrices);
+    const int count = static_cast<int>(matrices.extent(2));
+
+    fill_matrix_pointers(backend.factor_pointers, column_major(factors), count);
+    fill_matrix_pointers(backend.matrix_pointers, column_major(matrices), count);
+    check(solve_each(backend.blas, side, static_cast<int>(matrices.extent(0)), columns,
+                     reinterpret_cast<const S* const*>(backend.factor_pointers.data()),
+                     leading_dimension(factors),
+                     reinterpret_cast<S* const*>(backend.matrix_pointers.data()),
+                     leading_dimension(matrices), count),
+          "apply_inverse_each");
 }
 
 template <Scalar S>

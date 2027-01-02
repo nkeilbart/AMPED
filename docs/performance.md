@@ -213,7 +213,7 @@ degree 10.
 | of which the filter (10 applications of H) | 36 ms | 301 ms |
 | orthonormalization | 0.6 ms | 6 ms |
 | Rayleigh-Ritz step, with the residual | 7 ms | 42 ms |
-| Top of the spectrum (6 Lanczos steps) | 1.7 ms | 4.3 ms |
+| Top of the spectrum (6 Lanczos steps), after large changes of the potential only | 1.7 ms | 4.3 ms |
 
 Starting from noise, the residual per band falls from 3.3 to 1e-3 hartree in 7 iterations,
 in both precisions. It then falls slowly, because of the highest bands of the block.
@@ -243,13 +243,13 @@ and number of bands, one process.
 | | Iterations | Time | GPU memory |
 |---|---|---|---|
 | AMPED, mixed precision (the default), density to 1e-7 | 11 | 1.5 s | 1.27 GB |
-| AMPED, all in double precision, density to 1e-7 | 11 | 4.9 s | 1.25 GB |
+| AMPED, all in double precision, density to 1e-7 | 10 | 4.3 s | 1.26 GB |
 | AMPED, all in single precision, density to 1e-5 | 7 | 0.6 s | 0.97 GB |
-| Quantum ESPRESSO, double, to 1e-8 Ry | 12 | 5.9 s | 1.45 GB |
+| Quantum ESPRESSO, double, to 1e-8 Ry | 12 | 5.7 s | 1.45 GB |
 
 Mixed precision gives the total energy of double precision to 1e-8 Ry. Seven of its iterations
 are wholly in single precision, at 47 ms each. The other four have the bands in double and the
-corrections in single. About 0.3 s of the 1.5 s are spent once, when the CUDA libraries are first
+corrections in single. About 0.4 s of the 1.5 s are spent once, when the CUDA libraries are first
 used in double precision: a second run in the same process takes 1.1 s.
 
 The memory is what `nvidia-smi` shows above the idle card, including the CUDA runtime and
@@ -279,20 +279,23 @@ The density converges to 1e-7 per electron. The time of Quantum ESPRESSO 7.6 is 
 
 | | Davidson, mixed (the default) | Chebyshev, mixed | Davidson, double | Chebyshev, double | Quantum ESPRESSO, double |
 |---|---|---|---|---|---|
-| 64 atoms, 25 Ry | 1.1 (11) | 1.1 (13) | 4.6 (11) | 6.5 (13) | 5.0 (12) |
-| 64 atoms in a row, 25 Ry | 1.7 (16) | 4.8 (30) | 6.0 (15) | 11.4 (25) | 11.3 (29) |
-| 8 atoms, 14 k-points, 25 Ry | 0.4 (11) | 1.6 (37) | 1.6 (11) | 4.2 (29) | 4.8 (12) |
-| The same, 80 Ry | 1.7 (12) | not in 60 | 7.7 (11) | not in 60 | 8.1 (11) |
+| 64 atoms, 25 Ry | 1.1 (11) | 1.3 (14) | 4.0 (10) | 6.4 (13) | 5.0 (12) |
+| 64 atoms in a row, 25 Ry | 1.5 (15) | 3.1 (26) | 5.4 (15) | 11.3 (25) | 11.4 (30) |
+| 8 atoms, 14 k-points, 25 Ry | 0.3 (11) | 1.2 (36) | 1.4 (11) | 4.4 (31) | 4.7 (12) |
+| The same, 80 Ry | 1.5 (12) | not in 60 | 7.2 (11) | not in 60 | 8.1 (11) |
 
 `conv_thr` is 1e-8 for the 64 atoms and 1e-10 for the 8. The 8 atoms are displaced by up to
 0.2 bohr. Times of AMPED are those of a second run in the same process, without the 0.3 s that the
 CUDA libraries take to start, except for the filter with the 80 Ry cell. A filter of a higher degree
 converges there, but takes longer: degree 40 needs 14 iterations and 44 s in double.
 
+The times of parts of an iteration from here on were measured before the
+[last three improvements](#converged-bands-triangular-solves-and-the-spectrum-bound).
+
 Most of the gain in mixed precision comes from the corrections, which are in
 [single precision](theory/eigensolver.md#corrections-in-single-precision) also when the bands are in double. For the
 64 atoms an iteration with all in double takes 330 ms, with the corrections in single 160 ms, and with
-all in single 47 ms. It takes as many iterations: 11 in each case.
+all in single 47 ms. It took as many iterations: 11 in each case.
 
 Of the 330 ms, four applications of $H$ are 131 ms and the small eigenproblems about 70 ms. Of the 160 ms,
 $H$ is 46 ms, 33 of them for the one application in double. The small eigenproblems, which stay in
@@ -306,6 +309,35 @@ With two corrections per iteration instead of three, the 64 atoms take 0.9 s in 
 60 MB less memory, and the row 1.3 s. The smaller cells then need over twice the iterations: 27 at 25 Ry
 and 29 at 80 Ry, for 0.8 and 2.9 s. Three is the default because it is never far from the best.
 
+### Converged bands, triangular solves and the spectrum bound
+
+Three improvements came last. These are the times before and after, in seconds, in mixed
+precision. They are of a second run in the same process and repeat to 1 %:
+
+| | Before | After | |
+|---|---|---|---|
+| 64 atoms, 25 Ry | 1.13 (11) | 1.06 (11) | -6 % |
+| 64 atoms in a row, 25 Ry | 1.73 (16) | 1.50 (15) | -13 % |
+| 8 atoms, 14 k-points, 25 Ry | 0.42 (11) | 0.32 (11) | -24 % |
+| The same, 80 Ry | 1.67 (12) | 1.48 (12) | -11 % |
+| 2 atoms, 512 k-points | 2.7 (10) | 0.58 (10) | 5 times faster |
+
+- **Triangular solves.** The small eigenproblem needs the inverse of a triangular matrix per k-point.
+  Inverting them one after another took 37 ms for 512 matrices of dimension 8. One call
+  that solves for all of them takes 0.05 ms. It also saves one of three work arrays.
+- **[Converged bands](theory/eigensolver.md#bands-that-have-converged).** For the 64 atoms, 11 ms of
+  an iteration in mixed precision, which takes about 160 ms. The iterations all in single precision come
+  before any band is dropped. The Fourier transforms hardly gain: they always transform all the bands that
+  fit on the grid at once.
+- **[The spectrum bound](theory/eigensolver.md#the-top-of-the-spectrum)** without new Lanczos steps: 5 ms per
+  iteration in mixed precision and 2 ms in single.
+
+Two other ideas were tried and not kept. Small eigenproblems in single precision, except the last of an
+iteration, save 13 ms, but slow the convergence once the density changes by less than 1e-6, which is where
+mixed precision begins. And no rule was found that chooses between two and three
+corrections: dropping finished bands from the first iteration on helps some cells and
+harms others.
+
 The factor 1.5 in the [preconditioner](#block-davidson) was compared with 1,
 which needs as many iterations, and 3, which needs more.
 
@@ -315,17 +347,14 @@ which needs as many iterations, and 3, which needs more.
 
 | | All k-points, mixed | Reduced, mixed | All k-points, double | Reduced, double | Quantum ESPRESSO, reduced |
 |---|---|---|---|---|---|
-| 2 atoms, 4 x 4 x 4 | 0.36 s (64) | 0.32 s (8) | 0.66 s (64) | 0.46 s (8) | 1.4 s |
-| 2 atoms, 8 x 8 x 8 | 2.5 s (512) | 0.41 s (29) | 4.7 s (512) | 0.62 s (29) | 4.7 s |
-| 8 atoms, 4 x 4 x 4 | 1.5 s (64) | 0.62 s (10) | 3.6 s (64) | 1.4 s (10) | 4.4 s |
+| 2 atoms, 4 x 4 x 4 | 0.12 s (64) | 0.27 s (8) | 0.40 s (64) | 0.42 s (8) | 1.4 s |
+| 2 atoms, 8 x 8 x 8 | 0.58 s (512) | 0.28 s (29) | 2.1 s (512) | 0.46 s (29) | 4.7 s |
+| 8 atoms, 4 x 4 x 4 | 0.91 s (64) | 0.55 s (10) | 3.1 s (64) | 1.3 s (10) | 4.4 s |
 
 The numbers of k-points are in brackets. AMPED stops at a density change of 1e-7 per electron and
-Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy. All times include the 0.3 to
-0.4 s that the CUDA libraries take to start.
-
-With very many k-points of a tiny cell the Davidson solver is slower than the Chebyshev filter, which takes
-1.2 s in mixed precision for the 512 k-points and 3.7 s in double. The likely reason is that the
-Davidson solver inverts a small matrix per k-point, one after another, four times per iteration.
+Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy. The reduced runs
+came first in their process and include the start of the CUDA libraries, about 0.2 s. The runs with all
+k-points do not.
 
 Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves (64 silicon atoms at
 25 Ry), once per iteration. It

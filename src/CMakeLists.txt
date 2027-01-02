@@ -92,6 +92,7 @@ if(AMPED_BUILD_TESTS)
     amped/basis/plane_waves.test.cpp
     amped/basis/transfer.test.cpp
     amped/density/density.test.cpp
+    amped/eigensolver/band_selection.test.cpp
     amped/eigensolver/chebyshev_solver.test.cpp
     amped/eigensolver/davidson_solver.test.cpp
     amped/eigensolver/single_precision_solver.test.cpp

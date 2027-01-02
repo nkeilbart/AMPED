@@ -338,6 +338,7 @@ private:
         while (latest.number < options_.max_iterations && !latest.converged &&
                precision.current() == current) {
             const int number = latest.number + 1;
+            bands.solver.finish_bands_below(good_enough_residual(latest));
             latest =
                 iterate(number == 1 ? options_.first_solver_passes : options_.solver_passes, bands);
             latest.number = number;
@@ -347,6 +348,19 @@ private:
                              bands.solver.upper_bound());
             if (observer) observer(latest);
         }
+    }
+
+    /// The residual in hartree below which a band need not be improved in the next iteration.
+    /// The error of the density is about its last change, and a residual r adds about r / gap to
+    /// it, with the distance in energy to the empty bands. The factor 0.05 therefore suits gaps
+    /// of 0.05 hartree and more. Smaller ones have not been tested. With 0.08, one of four
+    /// silicon cells needed an iteration more.
+    [[nodiscard]] static double good_enough_residual(const ScfIteration& latest) {
+        const double no_band_is_good_enough = 0;
+        if (latest.number == 0) return no_band_is_good_enough;
+        // Far from the ground state every correction pays.
+        if (latest.density_change > 1e-5) return no_band_is_good_enough;
+        return 0.05 * latest.density_change;
     }
 
     /// One iteration: steps 1 to 4 of the description at the top of the file.

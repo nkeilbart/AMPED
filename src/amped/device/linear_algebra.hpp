@@ -54,6 +54,13 @@ constexpr std::size_t emulation_workspace_for(int left, int right) {
     return static_cast<std::size_t>(emulated_product_bytes(left, right, 4096));
 }
 
+/// Where LinearAlgebra::apply_inverse_each puts the inverse of an upper-triangular R.
+enum class InverseSide {
+    left,          ///< M <- R^{-1} M
+    left_adjoint,  ///< M <- R^{-H} M
+    right,         ///< M <- M R^{-1}
+};
+
 /// The sizes that determine how much scratch the linear algebra reserves.
 struct LinearAlgebraShape {
     /// Largest matrix dimension, usually the number of bands.
@@ -147,13 +154,6 @@ public:
                        Input<DenseMatrixBatch<const S>> right, DenseMatrixBatch<S> product,
                        int columns, ProductPrecision precision = ProductPrecision::native);
 
-    /// product(i, j, k) = sum_l conj(left(l, i, k)) * right(l, j, k) for the first
-    /// `columns` columns j. As multiply_each, with the adjoint of `left`.
-    template <Scalar S>
-    void multiply_adjoint_each(Input<DenseMatrixBatch<const S>> left,
-                               Input<DenseMatrixBatch<const S>> right, DenseMatrixBatch<S> product,
-                               int columns, ProductPrecision precision = ProductPrecision::native);
-
     /// Replaces the upper triangle of a Hermitian positive-definite matrix by its
     /// Cholesky factor R, where matrix = R^H R. The lower triangle is not touched.
     /// Throws if the matrix is not positive definite.
@@ -169,6 +169,14 @@ public:
     /// With R = cholesky(overlap(bands, bands)), this orthonormalizes the bands.
     template <Scalar S>
     void solve_upper_triangular(Input<DenseMatrix<const S>> factor, BandBlock<S> bands);
+
+    /// Multiplies the first `columns` columns of every matrix M of a batch by the inverse of
+    /// the upper-triangular R of the same k-point, on the side that `side` names. Of R only the
+    /// upper triangle is read. One call for all k-points, which is much
+    /// faster than one per matrix if they are small and many.
+    template <Scalar S>
+    void apply_inverse_each(Input<DenseMatrixBatch<const S>> factors, InverseSide side,
+                            DenseMatrixBatch<S> matrices, int columns);
 
     /// Replaces an upper-triangular matrix R by its inverse, and sets the part
     /// below the diagonal to zero.

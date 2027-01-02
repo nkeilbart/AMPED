@@ -28,7 +28,8 @@ public:
         : hamiltonian_(hamiltonian),
           workspace_(workspace),
           linear_algebra_(linear_algebra),
-          precision_(precision) {}
+          precision_(precision),
+          upper_bound_(hamiltonian.local_potential().extent(0)) {}
 
     virtual ~BandSolver() = default;
     BandSolver(const BandSolver&) = delete;
@@ -37,6 +38,12 @@ public:
     /// Makes the residuals that prepare() and iterate() return count each band with its weight,
     /// indexed (band, k-point), for example the electrons it holds. Until then all count alike.
     void weigh_residual(const VectorBatch<double>& weights) { residual_weights_ = weights; }
+
+    /// Tells iterate() that a band with a residual below this, in hartree, is good enough for
+    /// now, and that empty bands (of weight zero) need less work than others. Zero, as in the
+    /// beginning, means that all bands are improved as far as an iteration goes. The Davidson
+    /// solver makes use of it. A Chebyshev filter always works on all bands.
+    void finish_bands_below(double residual) { finished_below_ = residual; }
 
     /// Turns any linearly independent starting bands into orthonormal ones
     /// with eigenvalues, as iterate() needs them. Returns the residual, as
@@ -60,15 +67,12 @@ public:
     /// Returns a residual in hartree (see weighted_residual).
     virtual double iterate(Block& psi, const Eigenvalues& eigenvalues) = 0;
 
-    /// Recomputes the upper bound of the spectrum. Call it whenever the
+    /// Brings the upper bound of the spectrum up to date. Call it whenever the
     /// potential of the Hamiltonian has changed.
-    void refresh_upper_bound() {
-        const int lanczos_steps = 6;  // a handful suffices: the bound has to be safe, not sharp
-        upper_bound_ = spectrum_upper_bound(hamiltonian_, lanczos_steps, workspace_);
-    }
+    void refresh_upper_bound() { upper_bound_.follow(hamiltonian_, workspace_); }
 
     /// The upper bound of the spectrum, in hartree, or zero before it was first computed.
-    [[nodiscard]] double upper_bound() const { return upper_bound_; }
+    [[nodiscard]] double upper_bound() const { return upper_bound_.value(); }
 
 protected:
     /// Throws if `psi` cannot be worked on. Its memory is traded with scratch, so another
@@ -87,6 +91,7 @@ protected:
     [[nodiscard]] LinearAlgebra& linear_algebra() const { return linear_algebra_; }
     [[nodiscard]] ProductPrecision precision() const { return precision_; }
     [[nodiscard]] const VectorBatch<double>& residual_weights() const { return residual_weights_; }
+    [[nodiscard]] double finished_below() const { return finished_below_; }
 
 private:
     const Hamiltonian<Real>& hamiltonian_;
@@ -94,7 +99,8 @@ private:
     LinearAlgebra& linear_algebra_;
     ProductPrecision precision_;
     VectorBatch<double> residual_weights_;
-    double upper_bound_ = 0;
+    SpectrumBound<Real> upper_bound_;
+    double finished_below_ = 0;
 };
 
 }  // namespace amped

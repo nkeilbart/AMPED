@@ -56,6 +56,26 @@ With $m$ corrections an iteration applies $H$ $m+1$ times and borrows $2m+1$ blo
 the size of all bands, or $m+2$ with corrections in single precision. The filter applies it about
 eleven times and borrows two.
 
+### Bands that have converged
+
+Some bands converge sooner than others. Each time new residuals are known, the bands that are good
+enough leave the iteration, and only the others get further corrections. The small
+eigenproblem gets smaller, and there are fewer products and applications of $H$. The finished bands still take part in
+it, so they stay orthogonal to the others and can still improve a little.
+
+Good enough depends on the density, which is not exact before self-consistency. Its error
+is about its change in the last iteration, $\Delta n$ per electron. An occupied band is finished
+when its residual is below $0.05\,\Delta n$ hartree. A residual $r$ changes the density by about $r$
+divided by the distance in energy to the empty bands, so this suits gaps of 0.05 hartree and more.
+It has not been tested with smaller ones, or with metals. An empty band does not enter the density and gets
+one correction per iteration, so that it does not fall behind. While $\Delta n$ is above $10^{-5}$, all
+bands get all corrections.
+
+Each k-point has its own finished bands. The unfinished ones are kept side by side at the front of a
+block, and the block is as wide as the k-point with the most of them needs.
+
+Code: [`eigensolver/band_selection.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/band_selection.hpp).
+
 ### Corrections in single precision
 
 Corrections are small compared with the bands, and so is their rounding error. Single precision
@@ -78,7 +98,7 @@ Until they have converged, the bands are slightly less orthonormal than in doubl
 deviation grows with the square of the corrections: in a cell of 8 silicon atoms it was 1e-5 in the first
 iteration, 2e-8 in the fourth and 5e-13 at convergence.
 
-The residual reported is that before the last correction, since the final one would need more
+The residual reported is that of each band before its last correction, since the final one would need more
 products of whole blocks.
 
 Code: [`eigensolver/davidson_solver.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/davidson_solver.hpp),
@@ -133,6 +153,10 @@ $$\lambda_\text{top} \lesssim b + 0.05\,|b|, \qquad b = \theta + \beta_m |y_m|,$
 where $\beta_m$ is the norm of what the last step left over and $y_m$ the last component of the
 eigenvector that belongs to $\theta$. The sum alone was up to 3.4 % too low in tests with random
 starting vectors, hence the margin.
+
+In the self-consistent loop only the local potential $V$ changes. No eigenvalue then moves by more
+than the largest change of $V$ at any point (Weyl's inequality), so the old bound plus that change is
+a bound again. The Lanczos steps are repeated only when the change exceeds 1 % of the bound.
 
 Code: [`eigensolver/spectrum_bound.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/spectrum_bound.hpp).
 

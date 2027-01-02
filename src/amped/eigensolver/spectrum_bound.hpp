@@ -26,6 +26,7 @@
 // Hamiltonians of all k-points together.
 #pragma once
 
+#include "amped/device/parallel.hpp"
 #include "amped/eigensolver/block_operations.hpp"
 #include "amped/hamiltonian/hamiltonian.hpp"
 
@@ -88,6 +89,23 @@ inline double last_component(const Tridiagonal& t, double eigenvalue) {
     return 1 / std::sqrt(squared_norm);
 }
 
+/// The largest |a(i) - b(i)|.
+template <RealScalar Real>
+double largest_difference(const Vector<double>& a, const Vector<Real>& b) {
+    return max_over<double>(
+        "largest_difference", extents(a.extent(0)), AMPED_KERNEL(int i, double& largest) {
+            largest = Kokkos::max(largest, Kokkos::abs(a(i) - static_cast<double>(b(i))));
+        });
+}
+
+/// to(i) = from(i) in the precision of `to`.
+template <RealScalar Real>
+void copy_rounded(const Vector<double>& from, const Vector<Real>& to) {
+    for_each(
+        "copy_rounded", extents(from.extent(0)),
+        AMPED_KERNEL(int i) { to(i) = static_cast<Real>(from(i)); });
+}
+
 }  // namespace detail
 
 /// A number above every eigenvalue of the Hamiltonian, in hartree, from `steps` Lanczos
@@ -137,5 +155,46 @@ double spectrum_upper_bound(const Hamiltonian<Real>& hamiltonian, int steps,
     const double margin = 0.05;
     return bound + margin * std::abs(bound);
 }
+
+/// An upper bound of the spectrum that follows the local potential from one self-consistent
+/// iteration to the next.
+///
+/// If no value of the potential changes by more than d, no eigenvalue of H does (Weyl's
+/// inequality). The bound of an earlier potential plus d is therefore still a bound, and costs
+/// nothing compared with new Lanczos steps.
+template <RealScalar Real>
+class SpectrumBound {
+public:
+    /// For Hamiltonians whose local potential has `points` values.
+    explicit SpectrumBound(std::size_t points)
+        : potential_("amped::SpectrumBound::potential", points) {}
+
+    /// Updates the bound to the present potential of the Hamiltonian, which must not have
+    /// changed in any other way since the last call.
+    void follow(const Hamiltonian<Real>& hamiltonian, Workspace<Real>& workspace) {
+        if (at_potential_ != 0) {
+            const double change =
+                detail::largest_difference(hamiltonian.local_potential(), potential_);
+            value_ = at_potential_ + change;
+            // A bound that is too high weakens a Chebyshev filter slightly.
+            const double acceptable = 0.01 * std::abs(at_potential_);
+            if (change <= acceptable) return;
+        }
+        const int lanczos_steps = 6;  // a handful suffices: the bound has to be safe, not sharp
+        at_potential_ = spectrum_upper_bound(hamiltonian, lanczos_steps, workspace);
+        value_ = at_potential_;
+        detail::copy_rounded(hamiltonian.local_potential(), potential_);
+    }
+
+    /// In hartree, or zero before the first call of follow().
+    [[nodiscard]] double value() const { return value_; }
+
+private:
+    /// The potential in which Lanczos steps were last done, and the bound they gave. Rounding
+    /// it to single precision is harmless: the bound has a margin of 5 %.
+    Vector<Real> potential_;
+    double at_potential_ = 0;
+    double value_ = 0;
+};
 
 }  // namespace amped

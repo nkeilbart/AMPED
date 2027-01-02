@@ -68,6 +68,9 @@ public:
 
     [[nodiscard]] const PlaneWaveBasis& basis() const { return basis_; }
 
+    /// The local potential on the FFT grid, in hartree, with its present values.
+    [[nodiscard]] const Vector<double>& local_potential() const { return local_potential_; }
+
     /// The FFT planned for the grid blocks of the workspace.
     [[nodiscard]] const BatchedFft<Real>& fft() const { return fft_; }
 
