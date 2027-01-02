@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <limits>
 #include <vector>
 
 namespace amped::subspace_problem_test {
@@ -151,6 +152,64 @@ TEMPLATE_TEST_CASE("vectors that vanish or repeat others do no harm", "[eigensol
         for (int i = 0; i < vectors_per_block; ++i) {
             CAPTURE(k, i, eigenvalues(i, k));
             REQUIRE(std::abs(eigenvalues(i, k) - energy_of<Real>(i)) < tolerance);
+        }
+    }
+}
+
+TEST_CASE("eigenvectors and residuals in single precision give energies to double",
+          "[eigensolver][precision]") {
+    // Two blocks: nearly eigenvectors, v_i = cos(a) |i> + sin(a) |i + 4>, and as corrections
+    // |i + 4>, which makes them exact. H is diagonal.
+    using S = Complex<float>;
+    const double a = 1e-5;
+    LinearAlgebra linear_algebra = linear_algebra_for_test();
+    const CoefficientBlock<S> bands("bands", kpoints, vectors_per_block, coefficients);
+    const CoefficientBlock<S> residuals("residuals", kpoints, vectors_per_block, coefficients);
+    const CoefficientBlock<S> corrections("corrections", kpoints, vectors_per_block, coefficients);
+    const CoefficientBlock<S> h_corrections("h", kpoints, vectors_per_block, coefficients);
+    const VectorBatch<double> energies("energies", vectors_per_block, kpoints);
+    for_each(
+        "fill", extents(kpoints, vectors_per_block), AMPED_KERNEL(int k, int i) {
+            const int j = i + vectors_per_block;
+            const double c = Kokkos::cos(a);
+            const double s = Kokkos::sin(a);
+            const auto low = energy_of<double>(i);
+            const auto high = energy_of<double>(j);
+            const double energy = c * c * low + s * s * high;
+            energies(i, k) = energy;
+            bands(k, i, i) = S(static_cast<float>(c));
+            bands(k, i, j) = S(static_cast<float>(s));
+            residuals(k, i, i) = S(static_cast<float>(c * (low - energy)));
+            residuals(k, i, j) = S(static_cast<float>(s * (high - energy)));
+            corrections(k, i, j) = S(static_cast<float>(a));
+            h_corrections(k, i, j) = S(static_cast<float>(a * high));
+        });
+
+    SubspaceProblem<double> problem(kpoints, vectors_per_block, 2,
+                                    std::numeric_limits<float>::epsilon());
+    problem.start_from_eigenvectors(energies);
+    const DenseMatrixBatch<S> products("products", vectors_per_block, vectors_per_block, kpoints);
+    linear_algebra.overlap_each<S>(bands, corrections, products);
+    problem.set_overlaps(0, 1, products);
+    linear_algebra.overlap_each<S>(residuals, corrections, products);
+    problem.set_hamiltonian(0, 1, products);
+    linear_algebra.overlap_each<S>(corrections, corrections, products);
+    problem.set_overlaps(1, 1, products);
+    linear_algebra.overlap_each<S>(h_corrections, corrections, products);
+    problem.set_hamiltonian(1, 1, products);
+    problem.solve(linear_algebra, 2, highest_energy);
+
+    // The energies were wrong by 2e-10. The coefficient of the correction is -tan(a) / a.
+    const DenseMatrixBatch<Complex<double>> part("part", vectors_per_block, vectors_per_block,
+                                                 kpoints);
+    problem.coefficients_of(1, part);
+    const auto found = host_copy(problem.eigenvalues());
+    const auto coefficient = host_copy(part);
+    for (int k = 0; k < kpoints; ++k) {
+        for (int i = 0; i < vectors_per_block; ++i) {
+            CAPTURE(k, i, found(i, k), coefficient(i, i, k));
+            REQUIRE(std::abs(found(i, k) - energy_of<double>(i)) < 1e-12);
+            REQUIRE(std::abs(Kokkos::abs(coefficient(i, i, k)) - 1) < 2e-3);
         }
     }
 }

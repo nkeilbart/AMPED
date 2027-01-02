@@ -9,9 +9,8 @@
 //       eigenvectors themselves come from the Rayleigh-Ritz step, which stays in double, so
 //       the rounding enters the energy at second order. It does not build up either, because
 //       every iteration starts again from bands in double precision.
-//     - The corrections of the Davidson solver alone. They are small compared to the bands, and so
-//     is
-//       their rounding error (correction_space.hpp).
+//     - The corrections of the Davidson solver alone. They are small compared with the bands,
+//       and so is their rounding error (correction_space.hpp).
 //     - Everything, while the bands are still far from converged.
 //
 // All work in the scratch memory of the double-precision calculation (WorkspaceLoan). The

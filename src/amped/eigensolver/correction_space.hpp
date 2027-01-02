@@ -43,18 +43,20 @@ void kinetic_energy_of_bands(const PlaneWaveTable<double>& kinetic_energy,
         });
 }
 
-/// residual <- K residual (see the top of the file). In an empty lattice a band can have no
+/// correction = K residual (see the top of the file). In an empty lattice a band can have no
 /// kinetic energy at all. It is then taken to be small: K only needs to be finite.
 template <RealScalar Real>
 void precondition(const PlaneWaveTable<double>& kinetic_energy,
                   const VectorBatch<double>& band_energy,
-                  const CoefficientBlock<Complex<Real>>& residual) {
+                  const CoefficientBlock<Complex<Real>>& residual,
+                  const CoefficientBlock<Complex<Real>>& correction) {
     for_each(
         "precondition", extents(residual.extent(0), residual.extent(1), residual.extent(2)),
         AMPED_KERNEL(int k, int band, int g) {
             const double x = kinetic_energy(k, g) / (1.5 * Kokkos::max(band_energy(band, k), 1e-3));
             const double p = 27 + x * (18 + x * (12 + x * 8));
-            residual(k, band, g) *= static_cast<Real>(p / (p + 16 * x * x * x * x));
+            correction(k, band, g) =
+                static_cast<Real>(p / (p + 16 * x * x * x * x)) * residual(k, band, g);
         });
 }
 
@@ -108,6 +110,11 @@ public:
     ///     psi * bands.rotation + (what `residuals` holds on return).
     /// `psi` itself is not changed, so that the caller can do this sum in a higher precision.
     ///
+    /// The new bands are orthonormal to the rounding error of `Real` times the square of the norm
+    /// of the corrections, and some more for the slack in unpack_scaled. In double precision this
+    /// is always small. In single it is about 1e-4 in the first iterations from random bands, and
+    /// vanishes as the bands converge.
+    ///
     /// Returns the residual in hartree before the last correction (see weighted_norm).
     double improve(const Block& psi, const Block& residuals,
                    const BandsToCorrect<BandReal>& bands) {
@@ -123,9 +130,11 @@ public:
         for (int i = 0; i < corrections_; ++i) {
             scratch.push_back(workspace_.coefficient_blocks.borrow());
             const Block& correction = scratch.back().view();
-            find_residuals(space, h_space, correction);
-            if (i == corrections_ - 1) residual = weighted_norm(correction, bands.weights);
-            detail::precondition(kinetic_energy, band_energy_, correction);
+            // Those of the bands themselves are given.
+            const Block& current = i == 0 ? residuals : correction;
+            if (i > 0) find_residuals(space, h_space, correction);
+            if (i == corrections_ - 1) residual = weighted_norm(current, bands.weights);
+            detail::precondition(kinetic_energy, band_energy_, current, correction);
             space.push_back(correction);
             h_scratch.push_back(workspace_.coefficient_blocks.borrow());
             h_space.push_back(h_scratch.back().view());
@@ -136,6 +145,7 @@ public:
 
         sum_of_corrections(space, residuals);
         problem_.coefficients_of(0, bands.rotation);
+        // The problem has been using the old eigenvalues up to here.
         detail::copy_leading(problem_.eigenvalues(), bands.eigenvalues);
         return residual;
     }
@@ -147,10 +157,6 @@ private:
     /// residuals = H psi - psi e, for the lowest eigenvectors psi within the space.
     void find_residuals(const std::vector<Block>& space, const std::vector<Block>& h_space,
                         const Block& residuals) {
-        if (space.size() == 1) {  // those given for the bands themselves
-            convert(h_space.front(), residuals);
-            return;
-        }
         const auto lease = workspace_.band_matrices.borrow();
         const DenseMatrixBatch<S>& coefficients = lease.view();
         for (int block = 0; std::cmp_less(block, space.size()); ++block) {

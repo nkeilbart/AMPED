@@ -89,7 +89,8 @@ public:
                                            const BandsToCorrect<Real>&)>;
 
     /// For `bands` bands. As BandSolver; the workspace needs davidson_scratch_blocks() blocks,
-    /// and the linear algebra must have been built for davidson_matrix_dimension().
+    /// or davidson_scratch_blocks_mixed() with correct_with() in single precision, and the linear
+    /// algebra must have been built for davidson_matrix_dimension().
     DavidsonSolver(const Hamiltonian<Real>& hamiltonian, Workspace<Real>& workspace,
                    LinearAlgebra& linear_algebra, int bands, const DavidsonOptions& options = {},
                    ProductPrecision precision = ProductPrecision::native)

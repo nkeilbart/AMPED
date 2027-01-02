@@ -403,7 +403,8 @@ TEST_CASE("the same object can run twice", "[scf][precision]") {
     const Model model;
     Workspace<double> workspace(workspace_shape(model));
     LinearAlgebra linear_algebra(linear_algebra_shape(model));
-    GroundState<double> state(model.system, workspace, linear_algebra);
+    const ScfOptions options = with_solver(GENERATE(chebyshev, davidson));
+    GroundState<double> state(model.system, workspace, linear_algebra, options);
     CoefficientBlock<Complex<double>> psi("psi", model.kpoints.count(), model.band_count,
                                           model.basis.size());
     const VectorBatch<double> eigenvalues("eigenvalues", model.band_count, model.kpoints.count());
@@ -412,6 +413,22 @@ TEST_CASE("the same object can run twice", "[scf][precision]") {
     REQUIRE(second.converged);
     REQUIRE(second.number == first.number);
     REQUIRE(second.energies.total() == Approx(first.energies.total()).epsilon(1e-12));
+}
+
+TEST_CASE("scratch that is too small for the solver is refused", "[scf]") {
+    const Model model;
+    Workspace<double> workspace(workspace_shape(model));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model));
+    WorkspaceShape fewer = workspace_shape(model);
+    --fewer.coefficient_blocks;
+    Workspace<double> small_workspace(fewer);
+    LinearAlgebra small_matrices(LinearAlgebraShape{.max_dimension = model.band_count,
+                                                    .max_matrices = model.kpoints.count()});
+    REQUIRE_NOTHROW(GroundState<double>(model.system, workspace, linear_algebra));
+    REQUIRE_THROWS_AS(GroundState<double>(model.system, small_workspace, linear_algebra),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS(GroundState<double>(model.system, workspace, small_matrices),
+                      std::invalid_argument);
 }
 
 TEST_CASE("the loop converges in a long cell with a small gap", "[scf]") {

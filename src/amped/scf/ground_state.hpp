@@ -173,6 +173,13 @@ public:
           mixer_(system.density_grid, options.mixing) {
         local_pseudopotential(system.density_grid.basis(), system.atoms, system.pseudopotentials,
                               ion_potential_);
+        if (workspace.coefficient_blocks.size() < scratch_blocks_for<Real>(options) ||
+            linear_algebra.max_dimension() <
+                matrix_dimension_for(options.solver, detail::bands_in(workspace))) {
+            throw std::invalid_argument(
+                "GroundState: the workspace or the linear algebra is too small for the solver (see "
+                "scratch_blocks_for and matrix_dimension_for)");
+        }
         if (!(electrons_ > 0)) throw std::invalid_argument("GroundState: no electrons");
         const PlaneWaveBasis& density_basis = system.density_grid.basis();
         if (system.basis.grid() != density_basis.grid() ||
@@ -201,7 +208,8 @@ public:
     /// `observer`, if given, is called after every iteration.
     ///
     /// Ask for a few more bands than are occupied, or the loop may not converge. The
-    /// highest empty bands are not converged on return.
+    /// highest empty bands are not converged on return. The bands are as orthonormal as they are
+    /// converged (see CorrectionSpace::improve).
     ///
     /// Returns the last iteration. Look at its `converged`: the loop also ends when the
     /// iterations run out.

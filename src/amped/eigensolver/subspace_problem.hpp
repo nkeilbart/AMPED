@@ -190,7 +190,8 @@ public:
 
     /// Says that the first block holds orthonormal eigenvectors within the space they span, with
     /// these energies. From now on R = H V_0 - V_0 e_0 stands for H times the first block,
-    /// in what set_hamiltonian() takes and minus_energy_times_coefficients() gives.
+    /// in what set_hamiltonian() takes and minus_energy_times_coefficients() gives. The array is
+    /// not copied: it must keep its values while this problem is in use.
     void start_from_eigenvectors(const VectorBatch<Real>& energies) {
         energies_ = energies;
         detail::store_eigenvectors(energies, products_, diagonal_);

@@ -228,6 +228,10 @@ LinearAlgebra::LinearAlgebra(const LinearAlgebraShape& shape) {
 
 LinearAlgebra::~LinearAlgebra() = default;
 
+int LinearAlgebra::max_dimension() const {
+    return static_cast<int>(backend_->max_dimension);
+}
+
 bool LinearAlgebra::can_emulate() const {
     return false;
 }
