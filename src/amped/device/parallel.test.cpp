@@ -40,6 +40,17 @@ TEST_CASE("sum_over adds every contribution", "[device][parallel]") {
     REQUIRE(total == 45L * 190L);
 }
 
+TEST_CASE("sum_over_last adds over the last index alone", "[device][parallel]") {
+    const VectorBatch<double> sums("sums", 3, 4);
+    sum_over_last<double>(
+        "sums", extents(3, 4, 100), sums,
+        AMPED_KERNEL(int i, int j, int l, double& sum) { sum += 10 * i + j + l; });
+    const auto host = host_copy(sums);
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 4; ++j) REQUIRE(host(i, j) == 100 * (10 * i + j) + 4950);
+    }
+}
+
 TEST_CASE("max_over finds the largest contribution", "[device][parallel]") {
     const auto largest = max_over<double>(
         "max", extents(10, 20), AMPED_KERNEL(int i, int j, double& current) {

@@ -640,6 +640,14 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
             fill_with_samples(transposed(matrix_at(left, k)), 50 + k);
         }
         linear_algebra.multiply_each<S>(left, rotations, product, bands_out);
+        // The adjoint of the adjoint is the matrix again.
+        DenseMatrixBatch<S> adjoint("adjoint", bands, bands - 1, kpoints);
+        for_each(
+            "adjoint", extents(bands, bands - 1, kpoints),
+            AMPED_KERNEL(int i, int j, int k) { adjoint(i, j, k) = conjugate(left(j, i, k)); });
+        DenseMatrixBatch<S> same("same", bands - 1, columns, kpoints);
+        linear_algebra.multiply_adjoint_each<S>(adjoint, rotations, same, bands_out);
+        const auto same_host = host_copy(same);
         const auto left_host = host_copy(left);
         const auto right_host = host_copy(rotations);
         const auto host = host_copy(product);
@@ -652,6 +660,7 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
                         expected += left_host(i, l, k) * right_host(l, j, k);
                     }
                     largest = std::max(largest, magnitude(S(host(i, j, k) - expected)));
+                    largest = std::max(largest, magnitude(S(same_host(i, j, k) - expected)));
                 }
             }
         }
