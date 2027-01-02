@@ -33,8 +33,8 @@ Conversion to rydberg, electronvolt or angstrom happens only at input and output
 - **Kernel:** apply the Hamiltonian to a whole block of bands, batched across
   k-points, in one call. Everything else is built on it.
 - **Eigensolvers,** all selectable, on the shared kernel:
-  1. Chebyshev filtering (default)
-  2. Block Davidson
+  1. Chebyshev filtering (default; done)
+  2. Block Davidson (done)
   3. Preconditioned conjugate gradient (PPCG or LOBPCG)
   4. RMM-DIIS
   5. Band-by-band conjugate gradient

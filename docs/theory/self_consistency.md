@@ -49,6 +49,9 @@ half of what it was two iterations before. If the change per electron is larger 
 residual in hartree, the mixing is the likely cause and not rounding. The filter then stays in
 single precision for up to ten iterations.
 
+The Davidson solver has no filter. With it the loop goes from the first step directly to all
+double.
+
 `ScfOptions::first_precision` chooses the step to begin with. With `double_precision` nothing is
 done in single. That is the reference, and the [validation](../validation.md) compares the two.
 

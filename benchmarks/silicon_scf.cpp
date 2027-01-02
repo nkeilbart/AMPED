@@ -6,7 +6,8 @@
 //
 // Three runs: bands in double precision with the first iterations in single (the default),
 // all in double, and all in single. Name some of them, "mixed", "double" or "single", to do
-// only these: the memory that nvidia-smi shows is then that of one run.
+// only these: the memory that nvidia-smi shows is then that of one run. With "davidson" as an
+// argument the bands are solved for by the Davidson solver instead of the Chebyshev solver.
 //
 // Printed: every iteration, then the parts of the total energy in rydberg as
 // Quantum ESPRESSO prints them, and some eigenvalues in electronvolt.
@@ -46,16 +47,17 @@ const char* name_of(SolverPrecision precision) {
 
 template <RealScalar Real>
 void run(const Silicon& silicon, const DensityGrid& density_grid, const char* name,
-         SolverPrecision first_precision) {
+         const ScfOptions& options) {
     WorkspaceShape shape;
     shape.bands = band_count;
     shape.coefficients = silicon.basis.size();
     shape.grid = silicon.basis.grid();
     shape.fft_bands = fft_bands;
     shape.projectors = silicon.projectors.count();
+    shape.coefficient_blocks = scratch_blocks_for(options.solver);
     Workspace<Real> workspace(shape);
     LinearAlgebra linear_algebra(
-        LinearAlgebraShape{.max_dimension = band_count,
+        LinearAlgebraShape{.max_dimension = matrix_dimension_for(options.solver, band_count),
                            .emulation_workspace_bytes =
                                std::same_as<Real, double>
                                    ? emulation_workspace_for(silicon.projectors.count(), band_count)
@@ -67,8 +69,6 @@ void run(const Silicon& silicon, const DensityGrid& density_grid, const char* na
                                 .pseudopotentials = silicon.species,
                                 .projectors = silicon.projectors,
                                 .functional = xc::Functional::pbe};
-    ScfOptions options;
-    options.first_precision = first_precision;
     GroundState<Real> state(system, workspace, linear_algebra, options);
 
     CoefficientBlock<Complex<Real>> psi("psi", 1, band_count, silicon.basis.size());
@@ -118,18 +118,15 @@ int main(int argc, char* argv[]) {
         "pseudopotential: %s\n",
         ExecutionSpace::name(), silicon.atoms.count(), silicon.basis.size(), band_count,
         silicon.species[0].functional.c_str());
-    const std::vector<std::string> names(argv + 1, argv + argc);
+    std::vector<std::string> names(argv + 1, argv + argc);
+    ScfOptions options;
+    if (std::erase(names, "davidson") > 0) options.solver.method = BandSolverMethod::davidson;
     const auto wanted = [&](const char* name) {
         return names.empty() || std::ranges::find(names, name) != names.end();
     };
-    if (wanted("mixed")) {
-        run<double>(silicon, density_grid, "mixed", SolverPrecision::single_precision);
-    }
-    if (wanted("double")) {
-        run<double>(silicon, density_grid, "double", SolverPrecision::double_precision);
-    }
-    if (wanted("single")) {
-        run<float>(silicon, density_grid, "single", SolverPrecision::single_precision);
-    }
+    if (wanted("mixed")) run<double>(silicon, density_grid, "mixed", options);
+    if (wanted("single")) run<float>(silicon, density_grid, "single", options);
+    options.first_precision = SolverPrecision::double_precision;
+    if (wanted("double")) run<double>(silicon, density_grid, "double", options);
     return 0;
 }

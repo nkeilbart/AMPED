@@ -21,7 +21,7 @@ no input file or program yet. There so far:
 - norm-conserving pseudopotentials: the file reader, the local potential and the
   projectors,
 - the Hamiltonian, applied to all bands at all k-points,
-- the Chebyshev eigensolver,
+- two eigensolvers to choose from: a Chebyshev filter (the default) and block Davidson,
 - the density, and the Hartree and exchange-correlation potentials (LDA and PBE),
 - the self-consistent loop with the total energy, in single precision as far as rounding
   allows and then in double,
@@ -75,7 +75,7 @@ sphinx-build -W --keep-going docs build-docs
 | `src/amped/device/` | The device layer: arrays, parallel loops, FFTs and linear algebra; the only code that calls vendor libraries |
 | `src/amped/basis/` | Cell, k-points, FFT grid, plane waves, and moving bands to and from the grid |
 | `src/amped/density/` | The density of the bands, the starting density, and the grid they live on |
-| `src/amped/eigensolver/` | Chebyshev-filtered subspace iteration |
+| `src/amped/eigensolver/` | The eigensolvers: Chebyshev-filtered subspace iteration and block Davidson |
 | `src/amped/energy/` | The parts of the total energy, and the Ewald energy of the ions |
 | `src/amped/hamiltonian/` | The Hamiltonian applied to a block of bands |
 | `src/amped/potential/` | The Hartree and exchange-correlation potentials on the grid |
