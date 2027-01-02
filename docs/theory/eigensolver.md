@@ -100,7 +100,8 @@ Payne and Allan (1989) goes smoothly from one to the other:
 $$K = \frac{p}{p + 16x^4}, \qquad p = 27 + 18x + 12x^2 + 8x^3, \qquad
 x = \frac{T}{\tfrac32 T_n},$$
 
-with $T_n$ the kinetic energy of band $n$.
+with $T_n$ the kinetic energy of band $n$ at the start of the iteration. The factor 3/2 is the one
+VASP uses, there with the kinetic energy of the residual.
 
 The vectors of the space, $V$, are not orthonormal. The best eigenvectors within it are $Vc$ with
 
@@ -108,6 +109,10 @@ $$V^HHV\,c = \varepsilon\,V^HV\,c,$$
 
 a small eigenproblem of up to four times the number of bands. $V^HV = R^HR$ turns it into an
 ordinary one. Only small matrices are orthonormalized, never the vectors themselves.
+
+Corrections can be linearly dependent up to rounding. To keep the factorization stable their norms are
+taken to be slightly larger, by $1000\epsilon$, and what is added gets an energy at the top of the
+spectrum. Otherwise a combination that cancels would appear as a false eigenvector at energy zero.
 
 With $m$ corrections an iteration applies $H$ $m+1$ times and borrows $2m+1$ blocks of scratch of
 the size of all bands. The filter applies it about eleven times and borrows two.

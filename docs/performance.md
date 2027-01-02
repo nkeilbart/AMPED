@@ -279,9 +279,9 @@ The density converges to 1e-7 per electron. The time of Quantum ESPRESSO 7.6 is 
 | | Chebyshev, mixed | Davidson, mixed | Chebyshev, double | Davidson, double | Quantum ESPRESSO, double |
 |---|---|---|---|---|---|
 | 64 atoms, 25 Ry | 1.3 (13) | 1.8 (11) | 6.5 (13) | 4.6 (11) | 5.0 (12) |
-| 64 atoms in a row, 25 Ry | 4.8 (30) | 3.6 (19) | 11.4 (25) | 6.0 (15) | 11.3 (29) |
-| 8 atoms, 14 k-points, 25 Ry | 1.6 (37) | 0.7 (12) | 4.2 (29) | 1.6 (11) | 4.8 (12) |
-| The same, 80 Ry | not in 60 | 4.1 (14) | not in 60 | 7.7 (11) | 8.1 (11) |
+| 64 atoms in a row, 25 Ry | 4.8 (30) | 2.9 (16) | 11.4 (25) | 6.0 (15) | 11.3 (29) |
+| 8 atoms, 14 k-points, 25 Ry | 1.6 (37) | 0.7 (11) | 4.2 (29) | 1.6 (11) | 4.8 (12) |
+| The same, 80 Ry | not in 60 | 3.5 (12) | not in 60 | 7.7 (11) | 8.1 (11) |
 
 `conv_thr` is 1e-8 for the 64 atoms and 1e-10 for the 8. The 8 atoms are displaced by up to
 0.2 bohr. Times of AMPED are those of a second run in the same process, without the 0.4 s that the

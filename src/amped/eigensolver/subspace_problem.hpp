@@ -66,18 +66,17 @@ void find_scales(const DenseMatrixBatch<Complex<Real>>& products, const VectorBa
 }
 
 /// Unpacks G and A of the scaled vectors, as far as the size of `gram` goes. Of G only the
-/// upper triangle is written.
+/// upper triangle is written. `highest_energy` is an energy above every eigenvalue of H.
 template <RealScalar Real>
 void unpack_scaled(const DenseMatrixBatch<Complex<Real>>& products,
                    const VectorBatch<Real>& diagonal, const VectorBatch<Real>& scale, int bands,
-                   const DenseMatrixBatch<Complex<Real>>& gram,
+                   Real highest_energy, const DenseMatrixBatch<Complex<Real>>& gram,
                    const DenseMatrixBatch<Complex<Real>>& hamiltonian) {
     // Corrections can be linearly dependent up to rounding. The factorization then still
     // succeeds if their norms are taken to be larger by more than the rounding error. What is
-    // added to the norm gets an energy far above the bands: a combination of vectors that
-    // cancels consists of nothing else, and must not turn up among the lowest eigenvectors.
+    // added to the norm gets the highest energy there is: a combination of vectors that cancels
+    // consists of nothing else, and must not turn up among the lowest eigenvectors.
     const Real slack = 1000 * std::numeric_limits<Real>::epsilon();
-    const Real out_of_the_way = 100;  // hartree
     for_each(
         "unpack_scaled", extents(gram.extent(0), gram.extent(1), gram.extent(2)),
         AMPED_KERNEL(int i, int j, int k) {
@@ -91,7 +90,7 @@ void unpack_scaled(const DenseMatrixBatch<Complex<Real>>& products,
                 const Real added = i < bands ? Real(0) : slack;
                 gram(i, i, k) = 1 + added;
                 hamiltonian(i, i, k) =
-                    factor > 0 ? diagonal(i, k) * factor + added * out_of_the_way : out_of_the_way;
+                    factor > 0 ? diagonal(i, k) * factor + added * highest_energy : highest_energy;
             }
         });
 }
@@ -147,8 +146,12 @@ public:
     }
 
     /// Finds the lowest eigenvectors, as many as a block has vectors, in the space of the
-    /// first `blocks` blocks. The first block must be linearly independent.
-    void solve(LinearAlgebra& linear_algebra, int blocks) {
+    /// first `blocks` blocks. The first block must be linearly independent. `highest_energy` is
+    /// an energy in hartree above every eigenvalue of H.
+    ///
+    /// The eigenvalues are slightly too high where corrections contribute (see unpack_scaled).
+    /// That vanishes as the corrections do.
+    void solve(LinearAlgebra& linear_algebra, int blocks, double highest_energy) {
         const int size = blocks * bands_;
         const Matrices gram = resized(work_[0], size);
         const Matrices hamiltonian = resized(work_[1], size);
@@ -156,17 +159,19 @@ public:
         const VectorBatch<Real> scale = resized(scales_, size);
 
         detail::find_scales(products_, scale);
-        detail::unpack_scaled(products_, diagonal_, scale, bands_, gram, hamiltonian);
+        detail::unpack_scaled(products_, diagonal_, scale, bands_,
+                              static_cast<Real>(highest_energy), gram, hamiltonian);
         linear_algebra.cholesky_each<S>(gram);
-        const Matrices& inverse = gram;
+        const Matrices& inverse = gram;  // X = R^{-1} takes the place of G
         for (int k = 0; k < static_cast<int>(gram.extent(2)); ++k) {
             linear_algebra.invert_upper_triangular<S>(matrix_at(inverse, k));
         }
         linear_algebra.multiply_each<S>(hamiltonian, inverse, half_way, size);
-        const Matrices& reduced = hamiltonian;
+        const Matrices& reduced = hamiltonian;  // X^H A X takes the place of A
         linear_algebra.multiply_adjoint_each<S>(inverse, half_way, reduced, size);
         eigenvalues_of_all_ = resized(eigenvalues_, size);
         linear_algebra.hermitian_eigensolve_each<S>(reduced, eigenvalues_of_all_);
+        // The eigenvectors c = X q of the problem as it was, for the vectors as they are.
         eigenvectors_ = half_way;
         linear_algebra.multiply_each<S>(inverse, reduced, eigenvectors_, bands_);
         detail::scale_rows(eigenvectors_, scale, bands_);

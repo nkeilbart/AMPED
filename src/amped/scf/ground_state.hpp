@@ -256,8 +256,11 @@ private:
             return {only, only, density_tolerance()};
         }
         const bool has_filter = options_.solver.method == BandSolverMethod::chebyshev;
-        return {options_.first_precision, SolverPrecision::double_precision, density_tolerance(),
-                has_filter};
+        SolverPrecision first = options_.first_precision;
+        if (!has_filter && first == SolverPrecision::single_precision_filter) {
+            first = SolverPrecision::double_precision;
+        }
+        return {first, SolverPrecision::double_precision, density_tolerance(), has_filter};
     }
 
     /// The first iterations, from random bands, with everything about the bands in single

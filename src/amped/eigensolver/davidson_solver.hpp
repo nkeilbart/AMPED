@@ -19,7 +19,8 @@
 // (1989). For a plane wave of kinetic energy T and a band of mean kinetic energy T_band,
 //     K = p / (p + 16 x^4),   p = 27 + 18 x + 12 x^2 + 8 x^3,   x = T / (1.5 T_band).
 // It is close to 1 for the plane waves that make up the band and falls as 1 / (2 x) far above.
-// The factor 1.5 is not in the paper; see docs/performance.md.
+// T_band is taken from the bands that the iteration starts with. The factor 1.5 is the one VASP
+// uses, there with the kinetic energy of the residual.
 #pragma once
 
 #include "amped/eigensolver/band_solver.hpp"
@@ -62,7 +63,8 @@ void kinetic_energy_of_bands(const PlaneWaveTable<double>& kinetic_energy,
         });
 }
 
-/// residual <- K residual (see the top of the file).
+/// residual <- K residual (see the top of the file). In an empty lattice a band can have no
+/// kinetic energy at all. It is then taken to be small: K only needs to be finite.
 template <RealScalar Real>
 void precondition(const PlaneWaveTable<double>& kinetic_energy,
                   const VectorBatch<double>& band_energy,
@@ -70,7 +72,7 @@ void precondition(const PlaneWaveTable<double>& kinetic_energy,
     for_each(
         "precondition", extents(residual.extent(0), residual.extent(1), residual.extent(2)),
         AMPED_KERNEL(int k, int band, int g) {
-            const double x = kinetic_energy(k, g) / (1.5 * band_energy(band, k));
+            const double x = kinetic_energy(k, g) / (1.5 * Kokkos::max(band_energy(band, k), 1e-3));
             const double p = 27 + x * (18 + x * (12 + x * 8));
             residual(k, band, g) *= static_cast<Real>(p / (p + 16 * x * x * x * x));
         });
@@ -107,6 +109,11 @@ public:
     /// the final bands is lower, but would take more products of whole blocks to find.
     double iterate(Block& psi, const Eigenvalues& eigenvalues) override {
         this->require_usable(psi);
+        if (psi.extent(1) != band_energy_.extent(0) ||
+            eigenvalues.extent(0) != band_energy_.extent(0)) {
+            throw std::invalid_argument("DavidsonSolver: built for another number of bands");
+        }
+        if (this->upper_bound() == 0) this->refresh_upper_bound();
         const PlaneWaveTable<double>& kinetic_energy = this->hamiltonian().basis().kinetic_energy();
         detail::kinetic_energy_of_bands(kinetic_energy, psi, band_energy_);
 
@@ -115,18 +122,21 @@ public:
         std::vector<Scratch> scratch;
         std::vector<Scratch> h_scratch;
         apply_to_last(space, h_space, h_scratch);
-        problem_.solve(this->linear_algebra(), 1);
+        problem_.solve(this->linear_algebra(), 1, this->upper_bound());
 
         double residual = 0;
         for (int i = 0; i < corrections_; ++i) {
             scratch.push_back(this->workspace().coefficient_blocks.borrow());
             const Block correction = scratch.back().view();
             find_residuals(space, h_space, correction);
-            residual = weighted_norm(correction, this->residual_weights());
+            if (i == corrections_ - 1) {
+                residual = weighted_norm(correction, this->residual_weights());
+            }
             detail::precondition(kinetic_energy, band_energy_, correction);
             space.push_back(correction);
             apply_to_last(space, h_space, h_scratch);
-            problem_.solve(this->linear_algebra(), static_cast<int>(space.size()));
+            problem_.solve(this->linear_algebra(), static_cast<int>(space.size()),
+                           this->upper_bound());
         }
 
         // What held H times the space is free for the new bands.

@@ -147,7 +147,7 @@ iterations in brackets:
 | 64 atoms, 25 Ry | -503.8961513614 (11) | -503.8961513614 (13) | -503.89615422 (12) |
 | 64 atoms in a row, 25 Ry | -502.5564574870 (15) | -502.5564574870 (25) | -502.55646035 (30) |
 
-In mixed precision Davidson takes 12, 14, 11 and 19 iterations and gives the same energies to 1e-10 Ry.
+In mixed precision Davidson takes 11, 12, 11 and 16 iterations and gives the same energies to 1e-10 Ry.
 
 The iterations of the three columns are not the same amount of work, and the codes stop by different
 criteria. Quantum ESPRESSO ran with `conv_thr = 1e-10` for the 8 atoms and 1e-8 for the 64.
@@ -156,4 +156,4 @@ For the row it was given the FFT grid of AMPED, 36 x 36 x 288. On its own, 36 x 
 
 In the unit tests the eigenvalues of a model Hamiltonian agree with those of the full matrix to
 1e-8 hartree, with one to four corrections per iteration, also long after the bands have converged
-and the corrections are only rounding.
+and the corrections are only rounding. They follow a shift of all energies by 300 hartree either way.

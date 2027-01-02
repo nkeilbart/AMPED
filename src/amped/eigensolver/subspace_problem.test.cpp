@@ -21,6 +21,9 @@ constexpr int kpoints = 2;
 /// their space are all those of H.
 constexpr int coefficients = vectors_per_block * blocks;
 
+/// In hartree, above every eigenvalue of H.
+constexpr double highest_energy = 10;
+
 /// H is diagonal in these tests, with the elements 0.5, 1.0, 1.5 ...
 template <typename Real>
 AMPED_DEVICE_FUNCTION Real energy_of(int g) {
@@ -83,10 +86,10 @@ TEMPLATE_TEST_CASE("vectors that span everything give the eigenvectors of H", "[
     }
     SubspaceProblem<Real> problem(kpoints, vectors_per_block, blocks);
     set_products<S>(linear_algebra, space, problem);
-    problem.solve(linear_algebra, blocks);
+    problem.solve(linear_algebra, blocks, highest_energy);
 
     // The energy added to the corrections (see unpack_scaled) shifts eigenvalues by this much.
-    const Real tolerance = std::same_as<Real, float> ? Real(3e-2) : Real(1e-10);
+    const Real tolerance = std::same_as<Real, float> ? Real(3e-3) : Real(1e-10);
     const auto eigenvalues = host_copy(problem.eigenvalues());
     for (int k = 0; k < kpoints; ++k) {
         for (int i = 0; i < coefficients; ++i) {
@@ -140,7 +143,7 @@ TEMPLATE_TEST_CASE("vectors that vanish or repeat others do no harm", "[eigensol
     }
     SubspaceProblem<Real> problem(kpoints, vectors_per_block, blocks);
     set_products<S>(linear_algebra, space, problem);
-    problem.solve(linear_algebra, blocks);
+    problem.solve(linear_algebra, blocks, highest_energy);
 
     const Real tolerance = std::same_as<Real, float> ? Real(1e-2) : Real(1e-9);
     const auto eigenvalues = host_copy(problem.eigenvalues());

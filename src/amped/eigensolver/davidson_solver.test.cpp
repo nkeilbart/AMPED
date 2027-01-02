@@ -66,9 +66,33 @@ TEMPLATE_TEST_CASE("Davidson iterations give the eigenvalues of the full matrix"
     REQUIRE(residual < 1e-2 * first_residual);
     const bool single = std::same_as<Real, float>;
     REQUIRE(testing::deviation_from_orthonormal(setup.linear_algebra, setup.psi) <
-            (single ? 1e-3 : 1e-11));
+            (single ? 5e-5 : 1e-11));
     const auto reference = testing::dense_eigenvalues(system, setup.potential);
-    REQUIRE(largest_error(setup.eigenvalues, reference) < (single ? 5e-4 : 1e-8));
+    REQUIRE(largest_error(setup.eigenvalues, reference) < (single ? 2e-5 : 1e-8));
+}
+
+TEMPLATE_TEST_CASE("Davidson iterations do not depend on the zero of energy", "[eigensolver]",
+                   float, double) {
+    using Real = TestType;
+    const System system;
+    const auto reference = testing::dense_eigenvalues(system, testing::model_potential(system));
+    for (const double shift : {-300.0, 300.0}) {
+        auto setup = setup_for<Real>(system);
+        const Vector<double> potential = setup.potential;
+        for_each(
+            "shift", extents(potential.extent(0)),
+            AMPED_KERNEL(int point) { potential(point) += shift; });
+        DavidsonSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                    band_count);
+        solver.prepare(setup.psi, setup.eigenvalues);
+        for (int i = 0; i < 30; ++i) solver.iterate(setup.psi, setup.eigenvalues);
+        const VectorBatch<Real> eigenvalues = setup.eigenvalues;
+        for_each(
+            "shift_back", extents(eigenvalues.extent(0), eigenvalues.extent(1)),
+            AMPED_KERNEL(int band, int k) { eigenvalues(band, k) -= Real(shift); });
+        CAPTURE(shift);
+        REQUIRE(largest_error(eigenvalues, reference) < (std::same_as<Real, float> ? 5e-3 : 1e-8));
+    }
 }
 
 TEST_CASE("the gain of a Davidson iteration does not depend on the cutoff", "[eigensolver]") {
@@ -111,11 +135,11 @@ TEST_CASE("the preconditioner keeps small kinetic energies and divides by large 
           "[eigensolver]") {
     const PlaneWaveTable<double> kinetic_energy("kinetic_energy", 1, 3);
     copy_from_host(std::vector<double>{0.0, 1.5, 1.5e4}, kinetic_energy);
-    const VectorBatch<double> band_energy("band_energy", 2, 1);
-    copy_from_host(std::vector<double>{1.0, 10.0}, vector_at(band_energy, 0));
-    const CoefficientBlock<Complex<double>> residual("residual", 1, 2, 3);
+    const VectorBatch<double> band_energy("band_energy", 3, 1);
+    copy_from_host(std::vector<double>{1.0, 10.0, 0.0}, vector_at(band_energy, 0));
+    const CoefficientBlock<Complex<double>> residual("residual", 1, 3, 3);
     for_each(
-        "ones", extents(2, 3),
+        "ones", extents(3, 3),
         AMPED_KERNEL(int band, int g) { residual(0, band, g) = Complex<double>(1); });
     detail::precondition(kinetic_energy, band_energy, residual);
     const auto host = host_copy(residual);
@@ -123,6 +147,8 @@ TEST_CASE("the preconditioner keeps small kinetic energies and divides by large 
     REQUIRE(std::abs(host(0, 0, 1).real() - 65.0 / 81.0) < 1e-14);  // x = 1
     REQUIRE(std::abs(host(0, 0, 2).real() * 2e4 - 1) < 1e-3);       // x = 1e4
     REQUIRE(std::abs(host(0, 1, 2).real() * 2e3 - 1) < 1e-2);       // x = 1e3
+    // A band without kinetic energy.
+    for (int g = 0; g < 3; ++g) REQUIRE(std::isfinite(host(0, 2, g).real()));
 }
 
 TEST_CASE("corrections are limited to what the plane waves allow", "[eigensolver]") {

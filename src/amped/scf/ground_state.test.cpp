@@ -242,7 +242,8 @@ TEST_CASE("the Davidson solver gives the ground state of the Chebyshev solver", 
     const Model model;
     const Result reference = ground_state<double>(model, all_double());
     for (const SolverPrecision first :
-         {SolverPrecision::double_precision, SolverPrecision::single_precision}) {
+         {SolverPrecision::double_precision, SolverPrecision::single_precision,
+          SolverPrecision::single_precision_filter}) {
         ScfOptions options;
         options.solver.method = BandSolverMethod::davidson;
         options.first_precision = first;
@@ -250,7 +251,8 @@ TEST_CASE("the Davidson solver gives the ground state of the Chebyshev solver", 
 
         CAPTURE(result.last.number, reference.last.number);
         REQUIRE(result.last.converged);
-        REQUIRE(result.precisions.front() == first);
+        REQUIRE((result.precisions.front() == SolverPrecision::single_precision) ==
+                (first == SolverPrecision::single_precision));
         REQUIRE(result.precisions.back() == SolverPrecision::double_precision);
         // There is no filter that could work in another precision than the rest.
         REQUIRE(result.iterations_in(SolverPrecision::single_precision_filter) == 0);
