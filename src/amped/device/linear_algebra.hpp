@@ -172,8 +172,8 @@ public:
 
     /// Multiplies the first `columns` columns of every matrix M of a batch by the inverse of
     /// the upper-triangular R of the same k-point, on the side that `side` names. Of R only the
-    /// upper triangle is read. One call for all k-points: with many small matrices it
-    /// is a thousand times faster than inverting them one by one.
+    /// upper triangle is read. One call for all k-points, which is much
+    /// faster than one per matrix if they are small and many.
     template <Scalar S>
     void apply_inverse_each(Input<DenseMatrixBatch<const S>> factors, InverseSide side,
                             DenseMatrixBatch<S> matrices, int columns);

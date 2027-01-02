@@ -113,8 +113,9 @@ public:
         corrections_.reset();
     }
 
-    /// Improves the bands by all corrections. Returns the residual before the last one: that of
-    /// the final bands is lower, but would take more products of whole blocks to find.
+    /// Improves the bands, those that are finished (see finish_bands_below) by fewer corrections.
+    /// Returns the residual, of each band as it was before its last correction: that of the
+    /// final bands is lower, but would take more products of whole blocks to find.
     double iterate(Block& psi, const Eigenvalues& eigenvalues) override {
         this->require_usable(psi);
         if (std::cmp_not_equal(psi.extent(1), bands_) ||

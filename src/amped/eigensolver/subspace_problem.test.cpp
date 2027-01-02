@@ -222,6 +222,57 @@ TEST_CASE("eigenvectors and residuals in single precision give energies to doubl
     }
 }
 
+TEST_CASE("coefficients are given for the selected bands only", "[eigensolver]") {
+    LinearAlgebra linear_algebra = linear_algebra_for_test();
+    using S = Complex<double>;
+    Blocks<S> space;
+    for (int block = 0; block < blocks; ++block) {
+        space.emplace_back("block", kpoints, vectors_per_block, coefficients);
+        for (int k = 0; k < kpoints; ++k) {
+            testing::fill_with_samples(bands_at(space.back(), k), 10 * block + k);
+        }
+    }
+    SubspaceProblem<double> problem(kpoints, vectors_per_block, blocks);
+    set_products<S>(linear_algebra, space, problem);
+    problem.solve(linear_algebra, highest_energy);
+
+    BandSelection all(vectors_per_block, kpoints);
+    all.select_all();
+    BandSelection some(vectors_per_block, kpoints);
+    some.select_all();
+    const VectorBatch<int> finished("finished", vectors_per_block, kpoints);
+    copy_from_host(std::vector<int>{1, 0, 1, 1}, vector_at(finished, 0));
+    copy_from_host(std::vector<int>{0, 1, 1, 0}, vector_at(finished, 1));
+    some.drop(finished);
+    REQUIRE(some.slots() == 2);
+    // The bands in the slots. Negative for an empty one.
+    const std::vector<std::vector<int>> bands{{1, -1}, {0, 3}};
+
+    const DenseMatrixBatch<S> whole("whole", vectors_per_block, vectors_per_block, kpoints);
+    const DenseMatrixBatch<S> part("part", vectors_per_block, 2, kpoints);
+    const auto require_matching_columns = [&] {
+        const auto whole_host = host_copy(whole);
+        const auto part_host = host_copy(part);
+        for (int k = 0; k < kpoints; ++k) {
+            for (int slot = 0; slot < 2; ++slot) {
+                for (int i = 0; i < vectors_per_block; ++i) {
+                    const int band = bands[k][slot];
+                    CAPTURE(k, slot, i);
+                    REQUIRE(part_host(i, slot, k) == (band < 0 ? S(0) : whole_host(i, band, k)));
+                }
+            }
+        }
+    };
+    for (int block = 0; block < blocks; ++block) {
+        problem.coefficients_of(block, all.selected(), whole);
+        problem.coefficients_of(block, some.selected(), part);
+        require_matching_columns();
+        problem.minus_energy_times_coefficients(block, all.selected(), whole);
+        problem.minus_energy_times_coefficients(block, some.selected(), part);
+        require_matching_columns();
+    }
+}
+
 TEST_CASE("blocks without room are refused", "[eigensolver]") {
     SubspaceProblem<double> problem(kpoints, vectors_per_block, 2);
     problem.start();

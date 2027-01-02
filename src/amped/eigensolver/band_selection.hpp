@@ -18,7 +18,7 @@ struct SelectedBands {
 
     /// band(slot, k): the band in a slot, or none.
     VectorBatch<int> band;
-    /// previous_slot(slot, k): where that band was before the last call of keep().
+    /// previous_slot(slot, k): where that band was before the last call of drop().
     VectorBatch<int> previous_slot;
     /// Slots in use at the k-point that needs most.
     int slots = 0;

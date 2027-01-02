@@ -350,13 +350,17 @@ private:
         }
     }
 
-    /// The residual in hartree below which a band need not be improved in the next iteration:
-    /// small compared with the error of the density, which is about its last change. With 0.08
-    /// in place of 0.05, one of four silicon cells needed an iteration more. Far from the ground
-    /// state every correction pays. The answer is then zero: no band is good enough.
+    /// The residual in hartree below which a band need not be improved in the next iteration.
+    /// The error of the density is about its last change, and a residual r adds about r / gap to
+    /// it, with the distance in energy to the empty bands. The factor 0.05 therefore suits gaps
+    /// of 0.05 hartree and more. Smaller ones have not been tested. With 0.08, one of four
+    /// silicon cells needed an iteration more.
     [[nodiscard]] static double good_enough_residual(const ScfIteration& latest) {
-        const bool near_ground_state = latest.density_change < 1e-5;
-        return near_ground_state ? 0.05 * latest.density_change : 0;
+        const double no_band_is_good_enough = 0;
+        if (latest.number == 0) return no_band_is_good_enough;
+        // Far from the ground state every correction pays.
+        if (latest.density_change > 1e-5) return no_band_is_good_enough;
+        return 0.05 * latest.density_change;
     }
 
     /// One iteration: steps 1 to 4 of the description at the top of the file.

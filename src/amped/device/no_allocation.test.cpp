@@ -33,6 +33,7 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
     LinearAlgebra linear_algebra(
         LinearAlgebraShape{.max_dimension = shape.bands, .max_matrices = shape.kpoints});
     DenseMatrixBatch<S> overlaps("overlaps", shape.bands, shape.bands, shape.kpoints);
+    DenseMatrixBatch<S> others("others", shape.bands, shape.bands, shape.kpoints);
     VectorBatch<Real> all_eigenvalues("eigenvalues", shape.bands, shape.kpoints);
     Vector<Real> eigenvalues("eigenvalues", shape.bands);
     auto bands_lease = workspace.coefficient_blocks.borrow();
@@ -83,6 +84,7 @@ TEMPLATE_TEST_CASE("device-layer operations do not allocate or copy", "[device][
         // The same for all k-points at once.
         linear_algebra.overlap_each<S>(bands_lease.view(), bands_lease.view(), overlaps);
         linear_algebra.cholesky_each(overlaps);
+        linear_algebra.apply_inverse_each<S>(overlaps, InverseSide::right, others, shape.bands);
         linear_algebra.overlap_each<S>(bands_lease.view(), bands_lease.view(), overlaps);
         linear_algebra.hermitian_eigensolve_each(overlaps, all_eigenvalues);
         linear_algebra.rotate_each<S>(bands_lease.view(), overlaps, rotated_lease.view());
