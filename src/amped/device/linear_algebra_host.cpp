@@ -104,22 +104,27 @@ void multiply_one(char op_a, const ProductShape& shape, const S* a, int lda, con
 template <Scalar S>
 constexpr char adjoint = is_complex<S> ? 'C' : 'T';
 
-/// b <- b * r^{-1} for an upper-triangular r.
+/// Multiplies b by the inverse of an upper-triangular r, on the side that `side` names.
 template <Scalar S>
-void solve_right_upper(int rows, int columns, const S* r, int r_stride, S* b, int b_stride) {
-    const char right = 'R';
+void solve_upper(InverseSide side, int rows, int columns, const S* r, int r_stride, S* b,
+                 int b_stride) {
+    const char where = side == InverseSide::right ? 'R' : 'L';
     const char upper = 'U';
-    const char none = 'N';
+    const char operation = side == InverseSide::left_adjoint ? adjoint<S> : 'N';
     const char non_unit = 'N';
     const S one(1);
+    const auto solve = [&](auto routine) {
+        routine(&where, &upper, &operation, &non_unit, &rows, &columns, &one, r, &r_stride, b,
+                &b_stride);
+    };
     if constexpr (std::same_as<S, float>) {
-        strsm_(&right, &upper, &none, &non_unit, &rows, &columns, &one, r, &r_stride, b, &b_stride);
+        solve(strsm_);
     } else if constexpr (std::same_as<S, double>) {
-        dtrsm_(&right, &upper, &none, &non_unit, &rows, &columns, &one, r, &r_stride, b, &b_stride);
+        solve(dtrsm_);
     } else if constexpr (std::same_as<S, Complex<float>>) {
-        ctrsm_(&right, &upper, &none, &non_unit, &rows, &columns, &one, r, &r_stride, b, &b_stride);
+        solve(ctrsm_);
     } else {
-        ztrsm_(&right, &upper, &none, &non_unit, &rows, &columns, &one, r, &r_stride, b, &b_stride);
+        solve(ztrsm_);
     }
 }
 
@@ -299,17 +304,6 @@ void LinearAlgebra::multiply_each(Input<DenseMatrixBatch<const S>> left,
 }
 
 template <Scalar S>
-void LinearAlgebra::multiply_adjoint_each(Input<DenseMatrixBatch<const S>> left,
-                                          Input<DenseMatrixBatch<const S>> right,
-                                          DenseMatrixBatch<S> product, int columns,
-                                          ProductPrecision /*precision*/) {
-    detail::require_adjoint_products_fit(left, right, product, columns);
-    backend_->multiply<S>(adjoint<S>, detail::adjoint_product_shape(left, columns),
-                          column_major(left), column_major(right), column_major(product),
-                          Keep::nothing);
-}
-
-template <Scalar S>
 void LinearAlgebra::cholesky(DenseMatrix<S> matrix) {
     detail::require_square("cholesky", matrix, backend_->max_dimension);
     const int n = static_cast<int>(matrix.extent(0));
@@ -329,8 +323,20 @@ void LinearAlgebra::solve_upper_triangular(Input<DenseMatrix<const S>> factor, B
     detail::require_triangular_solve_fits(factor, bands);
     const int coefficients = static_cast<int>(bands.extent(1));
     const int band_count = static_cast<int>(bands.extent(0));
-    solve_right_upper<S>(coefficients, band_count, factor.data(), leading_dimension(factor),
-                         bands.data(), leading_dimension(bands));
+    solve_upper<S>(InverseSide::right, coefficients, band_count, factor.data(),
+                   leading_dimension(factor), bands.data(), leading_dimension(bands));
+}
+
+template <Scalar S>
+void LinearAlgebra::apply_inverse_each(Input<DenseMatrixBatch<const S>> factors, InverseSide side,
+                                       DenseMatrixBatch<S> matrices, int columns) {
+    detail::require_inverses_fit(factors, side == InverseSide::right, matrices, columns);
+    const ColumnMajor<const S> r = column_major(factors);
+    const ColumnMajor<S> m = column_major(matrices);
+    for (int k = 0; k < static_cast<int>(matrices.extent(2)); ++k) {
+        solve_upper<S>(side, static_cast<int>(matrices.extent(0)), columns, r.matrix(k),
+                       r.leading_dimension, m.matrix(k), m.leading_dimension);
+    }
 }
 
 template <Scalar S>

@@ -6,7 +6,7 @@
 // with V the vectors of all blocks side by side. The best approximations to the lowest
 // eigenvectors of H within the space are V c.
 //
-// With G = R^H R (Cholesky) and X = R^{-1}, it becomes the ordinary eigenproblem of X^H A X.
+// With G = R^H R (Cholesky), it becomes the ordinary eigenproblem of R^{-H} A R^{-1}.
 // The vectors themselves need not be orthonormalized for that, which would take several
 // products with whole blocks. Their norms may differ by many orders of magnitude: every
 // vector is scaled to norm one in the small matrices.
@@ -183,8 +183,7 @@ public:
           products_(room("products"), blocks * bands, blocks * bands, kpoints),
           diagonal_(room("diagonal"), blocks * bands, kpoints),
           work_{Matrices(room("work0"), blocks * bands, blocks * bands, kpoints),
-                Matrices(room("work1"), blocks * bands, blocks * bands, kpoints),
-                Matrices(room("work2"), blocks * bands, blocks * bands, kpoints)},
+                Matrices(room("work1"), blocks * bands, blocks * bands, kpoints)},
           scales_(room("scales"), blocks * bands, kpoints),
           eigenvalues_(room("eigenvalues"), blocks * bands, kpoints) {}
 
@@ -221,25 +220,20 @@ public:
         const int size = blocks * bands_;
         const Matrices gram = resized(work_[0], size);
         const Matrices hamiltonian = resized(work_[1], size);
-        const Matrices half_way = resized(work_[2], size);
         const VectorBatch<Real> scale = resized(scales_, size);
 
         detail::find_scales(products_, scale);
         detail::unpack_scaled(products_, diagonal_, scale, bands_,
                               static_cast<Real>(highest_energy), rounding_, gram, hamiltonian);
         linear_algebra.cholesky_each<S>(gram);
-        const Matrices& inverse = gram;  // X = R^{-1} takes the place of G
-        for (int k = 0; k < static_cast<int>(gram.extent(2)); ++k) {
-            linear_algebra.invert_upper_triangular<S>(matrix_at(inverse, k));
-        }
-        linear_algebra.multiply_each<S>(hamiltonian, inverse, half_way, size);
-        const Matrices& reduced = hamiltonian;  // X^H A X takes the place of A
-        linear_algebra.multiply_adjoint_each<S>(inverse, half_way, reduced, size);
+        const Matrices& factors = gram;  // R takes the place of G
+        linear_algebra.apply_inverse_each<S>(factors, InverseSide::right, hamiltonian, size);
+        linear_algebra.apply_inverse_each<S>(factors, InverseSide::left_adjoint, hamiltonian, size);
         eigenvalues_of_all_ = resized(eigenvalues_, size);
-        linear_algebra.hermitian_eigensolve_each<S>(reduced, eigenvalues_of_all_);
-        // The eigenvectors c = X q of the problem as it was, for the vectors as they are.
-        eigenvectors_ = half_way;
-        linear_algebra.multiply_each<S>(inverse, reduced, eigenvectors_, bands_);
+        linear_algebra.hermitian_eigensolve_each<S>(hamiltonian, eigenvalues_of_all_);
+        // The eigenvectors c = R^{-1} q of the problem as it was, for the vectors as they are.
+        eigenvectors_ = hamiltonian;
+        linear_algebra.apply_inverse_each<S>(factors, InverseSide::left, eigenvectors_, bands_);
         detail::scale_rows(eigenvectors_, scale, bands_);
     }
 
@@ -282,7 +276,7 @@ private:
     Real rounding_;
     Matrices products_;
     VectorBatch<Real> diagonal_;
-    std::array<Matrices, 3> work_;
+    std::array<Matrices, 2> work_;
     VectorBatch<Real> scales_;
     VectorBatch<Real> eigenvalues_;
     /// Those of a first block of eigenvectors. Empty without.

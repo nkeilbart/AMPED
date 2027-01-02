@@ -467,6 +467,39 @@ TEMPLATE_LIST_TEST_CASE("the batched routines agree with one matrix at a time",
         }
     }
 
+    SECTION("inverses of triangular factors") {
+        Kokkos::deep_copy(batch, original);
+        linear_algebra.cholesky_each(batch);
+        // R^{-H} A R^{-1} = 1 for A = R^H R. What lies below the diagonal of R is not zero.
+        DenseMatrixBatch<S> both("both", n, n, matrices);
+        Kokkos::deep_copy(both, original);
+        linear_algebra.apply_inverse_each<S>(batch, InverseSide::right, both, n);
+        // R^{-1} R^{-H} A = 1, for some of the columns. The others stay as they are.
+        const int columns = n - 2;
+        DenseMatrixBatch<S> left("left", n, n, matrices);
+        Kokkos::deep_copy(left, original);
+        linear_algebra.apply_inverse_each<S>(batch, InverseSide::left_adjoint, both, n);
+        linear_algebra.apply_inverse_each<S>(batch, InverseSide::left_adjoint, left, columns);
+        linear_algebra.apply_inverse_each<S>(batch, InverseSide::left, left, columns);
+        const auto both_host = host_copy(both);
+        const auto left_host = host_copy(left);
+        const auto original_host = host_copy(original);
+        Real largest_error = 0;
+        for (int k = 0; k < matrices; ++k) {
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i < n; ++i) {
+                    const S one(i == j ? Real(1) : Real(0));
+                    const S expected = j < columns ? one : original_host(i, j, k);
+                    largest_error = std::max({largest_error, magnitude(S(both_host(i, j, k) - one)),
+                                              magnitude(S(left_host(i, j, k) - expected))});
+                }
+            }
+        }
+        REQUIRE(largest_error < tolerance<S>());
+        REQUIRE_THROWS_AS(linear_algebra.apply_inverse_each<S>(batch, InverseSide::right, both, 1),
+                          std::invalid_argument);
+    }
+
     SECTION("eigenvalues") {
         Kokkos::deep_copy(batch, original);
         linear_algebra.hermitian_eigensolve_each(batch, batch_values);
@@ -640,14 +673,6 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
             fill_with_samples(transposed(matrix_at(left, k)), 50 + k);
         }
         linear_algebra.multiply_each<S>(left, rotations, product, bands_out);
-        // The adjoint of the adjoint is the matrix again.
-        DenseMatrixBatch<S> adjoint("adjoint", bands, bands - 1, kpoints);
-        for_each(
-            "adjoint", extents(bands, bands - 1, kpoints),
-            AMPED_KERNEL(int i, int j, int k) { adjoint(i, j, k) = conjugate(left(j, i, k)); });
-        DenseMatrixBatch<S> same("same", bands - 1, columns, kpoints);
-        linear_algebra.multiply_adjoint_each<S>(adjoint, rotations, same, bands_out);
-        const auto same_host = host_copy(same);
         const auto left_host = host_copy(left);
         const auto right_host = host_copy(rotations);
         const auto host = host_copy(product);
@@ -660,7 +685,6 @@ TEMPLATE_LIST_TEST_CASE("the products of all k-points agree with one k-point at 
                         expected += left_host(i, l, k) * right_host(l, j, k);
                     }
                     largest = std::max(largest, magnitude(S(host(i, j, k) - expected)));
-                    largest = std::max(largest, magnitude(S(same_host(i, j, k) - expected)));
                 }
             }
         }

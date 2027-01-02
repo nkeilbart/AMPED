@@ -62,7 +62,7 @@ void require_rotations_fit(const char* operation, const Bands& bands, const Matr
 }
 
 /// product = left * right for `columns` columns, with small matrices at every k-point.
-/// `rows` and `inner` are the sizes of what multiplies `right`: `left` or its adjoint.
+/// `rows` and `inner` are the sizes of `left`.
 template <typename Right, typename Product>
 void require_products_fit(const char* operation, std::size_t rows, std::size_t inner,
                           std::size_t kpoints, const Right& right, const Product& product,
@@ -85,21 +85,26 @@ void require_products_fit(const Left& left, const Right& right, const Product& p
                          product, columns);
 }
 
-/// product = left^H * right for `columns` columns, with small matrices at every k-point.
-template <typename Left, typename Right, typename Product>
-void require_adjoint_products_fit(const Left& left, const Right& right, const Product& product,
-                                  int columns) {
-    require(left.data() != product.data(), "multiply_adjoint_each",
-            "result must not alias the input");
-    require_products_fit("multiply_adjoint_each", left.extent(1), left.extent(0), left.extent(2),
-                         right, product, columns);
-}
-
 /// bands <- bands * factor^{-1}.
 template <typename Matrix, typename Bands>
 void require_triangular_solve_fits(const Matrix& factor, const Bands& bands) {
     require(factor.extent(0) == bands.extent(0) && factor.extent(1) == bands.extent(0),
             "solve_upper_triangular", "factor must be bands x bands");
+}
+
+/// The inverse of each factor times the first `columns` columns of each matrix, or those times
+/// the inverse if it is on the right.
+template <typename Factors, typename Matrices>
+void require_inverses_fit(const Factors& factors, bool on_the_right, const Matrices& matrices,
+                          int columns) {
+    const char* const operation = "apply_inverse_each";
+    const std::size_t n = factors.extent(0);
+    const auto used = static_cast<std::size_t>(columns);
+    require(factors.extent(1) == n, operation, "the factors must be square");
+    require(matrices.extent(2) == factors.extent(2), operation, "one factor per matrix is needed");
+    require(columns >= 0 && used <= matrices.extent(1), operation, "too many columns");
+    require(on_the_right ? used == n : matrices.extent(0) == n, operation,
+            "the factors and the matrices differ in size");
 }
 
 /// A square matrix, or a batch of them, within the size that scratch was reserved for.

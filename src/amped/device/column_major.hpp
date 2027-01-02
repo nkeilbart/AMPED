@@ -119,13 +119,4 @@ ProductShape product_shape(const DenseMatrixBatch<S>& left, int columns) {
             .count = static_cast<int>(left.extent(2))};
 }
 
-/// The same for left^H * right.
-template <typename S>
-ProductShape adjoint_product_shape(const DenseMatrixBatch<S>& left, int columns) {
-    return {.rows = static_cast<int>(left.extent(1)),
-            .columns = columns,
-            .inner = static_cast<int>(left.extent(0)),
-            .count = static_cast<int>(left.extent(2))};
-}
-
 }  // namespace amped::detail
