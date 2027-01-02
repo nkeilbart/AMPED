@@ -59,13 +59,15 @@ eleven times and borrows two.
 ### Bands that have converged
 
 Some bands converge sooner than others. Each time new residuals are known, the bands that are good
-enough leave the iteration, and only the others get further corrections. That saves
-applications of $H$, and the small eigenproblem gets smaller. The finished bands still take part in
+enough leave the iteration, and only the others get further corrections. The small
+eigenproblem gets smaller, and there are fewer products and applications of $H$. The finished bands still take part in
 it, so they stay orthogonal to the others and can still improve a little.
 
 Good enough depends on the density, which is not exact before self-consistency. Its error
 is about its change in the last iteration, $\Delta n$ per electron. An occupied band is finished
-when its residual is below $0.05\,\Delta n$ hartree. An empty band does not enter the density and gets
+when its residual is below $0.05\,\Delta n$ hartree. A residual $r$ changes the density by about $r$
+divided by the distance in energy to the empty bands, so this suits gaps of 0.05 hartree and more.
+It has not been tested with smaller ones, or with metals. An empty band does not enter the density and gets
 one correction per iteration, so that it does not fall behind. While $\Delta n$ is above $10^{-5}$, all
 bands get all corrections.
 

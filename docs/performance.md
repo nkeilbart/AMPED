@@ -292,7 +292,7 @@ converges there, but takes longer: degree 40 needs 14 iterations and 44 s in dou
 Most of the gain in mixed precision comes from the corrections, which are in
 [single precision](theory/eigensolver.md#corrections-in-single-precision) also when the bands are in double. For the
 64 atoms an iteration with all in double takes 330 ms, with the corrections in single 160 ms, and with
-all in single 47 ms. It takes as many iterations: 11 in each case.
+all in single 47 ms. It took as many iterations: 11 in each case.
 
 Of the 330 ms, four applications of $H$ are 131 ms and the small eigenproblems about 70 ms. Of the 160 ms,
 $H$ is 46 ms, 33 of them for the one application in double. The small eigenproblems, which stay in
@@ -311,11 +311,12 @@ and 29 at 80 Ry, for 0.8 and 2.9 s. Three is the default because it is never far
 The tables above and the one under [Symmetry](#symmetry) were measured before three later improvements.
 These are the times before and after, in seconds, in mixed precision. Another job kept half of the
 processor busy. That slows both versions, so these times are longer than those above and only
-their ratios count.
+their ratios count. The 64 atoms ran twelve times with each version, in turns: 1.23 to
+1.31 s before and 1.15 to 1.22 s after. The other systems ran less often.
 
 | | Before | After | |
 |---|---|---|---|
-| 64 atoms, 25 Ry | 1.33 (11) | 1.28 (11) | -4 % |
+| 64 atoms, 25 Ry | 1.26 (11) | 1.18 (11) | -6 % |
 | 64 atoms in a row, 25 Ry | 2.00 (16) | 1.75 (15) | -13 % |
 | 8 atoms, 14 k-points, 25 Ry | 0.61 (11) | 0.43 (11) | -30 % |
 | The same, 80 Ry | 1.99 (12) | 1.72 (12) | -13 % |
@@ -324,10 +325,12 @@ their ratios count.
 - **Triangular solves.** The small eigenproblem needs the inverse of a triangular matrix per k-point.
   Inverting them one after another took 37 ms for 512 matrices of dimension 8. One call
   that solves for all of them takes 0.05 ms. It also saves one of three work arrays.
-- **[Converged bands](theory/eigensolver.md#bands-that-have-converged).** For the 64 atoms, 11 of the 184 ms of
-  an iteration in mixed precision. With a limit of 0.08 in place of 0.05 one of the
-  four cells needs an iteration more.
-- **[The spectrum bound](theory/eigensolver.md#the-top-of-the-spectrum)** without new Lanczos steps: 16 of the 184 ms.
+- **[Converged bands](theory/eigensolver.md#bands-that-have-converged).** For the 64 atoms, 11 ms of
+  an iteration in mixed precision, which takes about 160 ms. The iterations all in single precision come
+  before any band is dropped. The Fourier transforms hardly gain: they always transform all the bands that
+  fit on the grid at once.
+- **[The spectrum bound](theory/eigensolver.md#the-top-of-the-spectrum)** without new Lanczos steps: 5 ms per
+  iteration in mixed precision and 2 ms in single.
 
 Two other ideas were tried and not kept. Small eigenproblems in single precision, except the last of an
 iteration, save 13 ms, but slow the convergence once the density changes by less than 1e-6, which is where
@@ -352,7 +355,7 @@ The numbers of k-points are in brackets. AMPED stops at a density change of 1e-7
 Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy. All times include the 0.3 to
 0.4 s that the CUDA libraries take to start.
 
-The 2.5 s for 512 k-points were spent on inverting small matrices one after another, which
+Most of the 2.5 s for 512 k-points was spent on inverting small matrices one after another, which
 [no longer happens](#converged-bands-triangular-solves-and-the-spectrum-bound).
 
 Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves (64 silicon atoms at

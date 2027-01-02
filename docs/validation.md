@@ -153,7 +153,7 @@ iterations in brackets:
 
 The Davidson column is all in double precision. In mixed precision, the default, the iterations are
 11, 12, 11 and 15 and the energies the same to 1e-10 Ry. Corrections in single precision do not limit the
-bands: the 64 atoms and the 80 Ry cell converge to a density change of 1e-12 per electron with them.
+bands: the 64 atoms and both cells of 8 converge to a density change of 1e-12 per electron with them.
 
 The iterations of the three columns are not the same amount of work, and the codes stop by different
 criteria. Quantum ESPRESSO ran with `conv_thr = 1e-10` for the 8 atoms and 1e-8 for the 64.
