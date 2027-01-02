@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "amped/eigensolver/subspace_problem.hpp"
+
+#include "amped/testing/helpers.hpp"
+
+#include <catch2/catch_template_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <concepts>
+#include <vector>
+
+namespace amped::subspace_problem_test {
+
+namespace {
+
+constexpr int vectors_per_block = 4;
+constexpr int blocks = 3;
+constexpr int kpoints = 2;
+/// As many coefficients as vectors: the vectors span everything, and the eigenvalues within
+/// their space are all those of H.
+constexpr int coefficients = vectors_per_block * blocks;
+
+/// In hartree, above every eigenvalue of H.
+constexpr double highest_energy = 10;
+
+/// H is diagonal in these tests, with the elements 0.5, 1.0, 1.5 ...
+template <typename Real>
+AMPED_DEVICE_FUNCTION Real energy_of(int g) {
+    return Real(0.5) * Real(g + 1);
+}
+
+template <typename S>
+using Blocks = std::vector<CoefficientBlock<S>>;
+
+/// Gives all products of the blocks to the problem.
+template <typename S>
+void set_products(LinearAlgebra& linear_algebra, const Blocks<S>& space,
+                  SubspaceProblem<RealOf<S>>& problem) {
+    const DenseMatrixBatch<S> products("products", vectors_per_block, vectors_per_block, kpoints);
+    for (int column = 0; column < blocks; ++column) {
+        const CoefficientBlock<S>& block = space[column];
+        const CoefficientBlock<S> h_block("h_block", kpoints, vectors_per_block, coefficients);
+        for_each(
+            "apply_h", extents(kpoints, vectors_per_block, coefficients),
+            AMPED_KERNEL(int k, int i, int g) {
+                h_block(k, i, g) = block(k, i, g) * energy_of<RealOf<S>>(g);
+            });
+        for (int row = 0; row <= column; ++row) {
+            linear_algebra.overlap_each<S>(space[row], block, products);
+            problem.set_overlaps(row, column, products);
+            linear_algebra.overlap_each<S>(space[row], h_block, products);
+            problem.set_hamiltonian(row, column, products);
+        }
+    }
+}
+
+LinearAlgebra linear_algebra_for_test() {
+    return LinearAlgebra(
+        LinearAlgebraShape{.max_dimension = coefficients, .max_matrices = kpoints});
+}
+
+}  // namespace
+
+TEMPLATE_TEST_CASE("vectors that span everything give the eigenvectors of H", "[eigensolver]",
+                   float, double) {
+    using Real = TestType;
+    using S = Complex<Real>;
+    LinearAlgebra linear_algebra = linear_algebra_for_test();
+    Blocks<S> space;
+    for (int block = 0; block < blocks; ++block) {
+        space.emplace_back("block", kpoints, vectors_per_block, coefficients);
+        for (int k = 0; k < kpoints; ++k) {
+            testing::fill_with_samples(bands_at(space.back(), k), 10 * block + k);
+        }
+        // Corrections become smaller and smaller as the bands converge.
+        const CoefficientBlock<S> vectors = space.back();
+        const auto size = static_cast<Real>(std::pow(1e-4, block));
+        for_each(
+            "shrink", extents(kpoints, vectors_per_block, coefficients),
+            AMPED_KERNEL(int k, int i, int g) {
+                // The added diagonal keeps the vectors well apart.
+                if (g == block * vectors_per_block + i) vectors(k, i, g) += Real(3);
+                vectors(k, i, g) *= size;
+            });
+    }
+    SubspaceProblem<Real> problem(kpoints, vectors_per_block, blocks);
+    set_products<S>(linear_algebra, space, problem);
+    problem.solve(linear_algebra, blocks, highest_energy);
+
+    // The energy added to the corrections (see unpack_scaled) shifts eigenvalues by this much.
+    const Real tolerance = std::same_as<Real, float> ? Real(3e-3) : Real(1e-10);
+    const auto eigenvalues = host_copy(problem.eigenvalues());
+    for (int k = 0; k < kpoints; ++k) {
+        for (int i = 0; i < coefficients; ++i) {
+            CAPTURE(k, i, eigenvalues(i, k));
+            REQUIRE(std::abs(eigenvalues(i, k) - energy_of<Real>(i)) < tolerance);
+        }
+    }
+
+    // Eigenvector i is plane wave i, times a phase. Its H psi - e psi vanishes.
+    const DenseMatrixBatch<S> part("part", vectors_per_block, vectors_per_block, kpoints);
+    const CoefficientBlock<S> found("found", kpoints, vectors_per_block, coefficients);
+    const CoefficientBlock<S> minus_scaled("minus_scaled", kpoints, vectors_per_block,
+                                           coefficients);
+    for (int block = 0; block < blocks; ++block) {
+        problem.coefficients_of(block, part);
+        linear_algebra.rotate_add_each<S>(space[block], part, found);
+        problem.coefficients_times_minus_eigenvalues(block, part);
+        linear_algebra.rotate_add_each<S>(space[block], part, minus_scaled);
+    }
+    const auto vectors = host_copy(found);
+    const auto minus = host_copy(minus_scaled);
+    for (int k = 0; k < kpoints; ++k) {
+        for (int i = 0; i < vectors_per_block; ++i) {
+            for (int g = 0; g < coefficients; ++g) {
+                const Real expected = i == g ? Real(1) : Real(0);
+                CAPTURE(k, i, g);
+                REQUIRE(std::abs(Kokkos::abs(vectors(k, i, g)) - expected) < tolerance);
+                REQUIRE(Kokkos::abs(minus(k, i, g) + energy_of<Real>(i) * vectors(k, i, g)) <
+                        tolerance);
+            }
+        }
+    }
+}
+
+TEMPLATE_TEST_CASE("vectors that vanish or repeat others do no harm", "[eigensolver]", float,
+                   double) {
+    using Real = TestType;
+    using S = Complex<Real>;
+    LinearAlgebra linear_algebra = linear_algebra_for_test();
+    // The first block holds plane waves 0 to 3, the second 4 to 7, except for a vector that
+    // is zero, and the third is the second again.
+    Blocks<S> space;
+    for (int block = 0; block < blocks; ++block) {
+        space.emplace_back("block", kpoints, vectors_per_block, coefficients);
+        const CoefficientBlock<S> vectors = space.back();
+        const int first = vectors_per_block * (block == 0 ? 0 : 1);
+        for_each(
+            "plane_waves", extents(kpoints, vectors_per_block), AMPED_KERNEL(int k, int i) {
+                if (block == 0 || i != 1) vectors(k, i, first + i) = S(1);
+            });
+    }
+    SubspaceProblem<Real> problem(kpoints, vectors_per_block, blocks);
+    set_products<S>(linear_algebra, space, problem);
+    problem.solve(linear_algebra, blocks, highest_energy);
+
+    const Real tolerance = std::same_as<Real, float> ? Real(1e-2) : Real(1e-9);
+    const auto eigenvalues = host_copy(problem.eigenvalues());
+    for (int k = 0; k < kpoints; ++k) {
+        for (int i = 0; i < vectors_per_block; ++i) {
+            CAPTURE(k, i, eigenvalues(i, k));
+            REQUIRE(std::abs(eigenvalues(i, k) - energy_of<Real>(i)) < tolerance);
+        }
+    }
+}
+
+}  // namespace amped::subspace_problem_test

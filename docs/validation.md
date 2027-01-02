@@ -132,4 +132,28 @@ energy to 1e-10 Ry.
 
 Small cells with few empty bands take many iterations, in either precision: the 14 k-points take 29
 in double and 37 in mixed precision. The filter of degree 10 improves the bands too slowly there;
-with degree 20 it takes 13 and about 20.
+with degree 20 it takes 13 and about 20. The Davidson solver does not have this problem (next
+section).
+
+## The Davidson solver
+
+Silicon, PBE, all in double precision, the density to 1e-7 per electron. Total energies in rydberg,
+iterations in brackets:
+
+| | Davidson | Chebyshev filter, degree 10 | Quantum ESPRESSO 7.6 |
+|---|---|---|---|
+| 8 atoms displaced by up to 0.2 bohr, 14 k-points, 25 Ry | -62.9543584704 (11) | -62.9543584703 (29) | -62.95435850 (12) |
+| The same, 80 Ry | -62.9635416914 (11) | not in 60 iterations | -62.96354163 (11) |
+| 64 atoms, 25 Ry | -503.8961513614 (11) | -503.8961513614 (13) | -503.89615422 (12) |
+| 64 atoms in a row, 25 Ry | -502.5564574870 (15) | -502.5564574870 (25) | -502.55646035 (30) |
+
+In mixed precision Davidson takes 11, 12, 11 and 16 iterations and gives the same energies to 1e-10 Ry.
+
+The iterations of the three columns are not the same amount of work, and the codes stop by different
+criteria. Quantum ESPRESSO ran with `conv_thr = 1e-10` for the 8 atoms and 1e-8 for the 64.
+For the row it was given the FFT grid of AMPED, 36 x 36 x 288. On its own, 36 x 36 x 270, its energy is
+9e-5 Ry lower, because the exchange-correlation energy depends on the grid.
+
+In the unit tests the eigenvalues of a model Hamiltonian agree with those of the full matrix to
+1e-8 hartree, with one to four corrections per iteration, also long after the bands have converged
+and the corrections are only rounding. They follow a shift of all energies by 300 hartree either way.

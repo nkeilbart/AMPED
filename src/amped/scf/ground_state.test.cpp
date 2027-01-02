@@ -114,8 +114,9 @@ struct Diamond {
 };
 
 template <typename ModelType>
-WorkspaceShape workspace_shape(const ModelType& model) {
+WorkspaceShape workspace_shape(const ModelType& model, const BandSolverOptions& solver = {}) {
     WorkspaceShape result;
+    result.coefficient_blocks = scratch_blocks_for(solver);
     result.kpoints = model.kpoints.count();
     result.bands = model.band_count;
     result.coefficients = model.basis.size();
@@ -126,8 +127,10 @@ WorkspaceShape workspace_shape(const ModelType& model) {
 }
 
 template <typename ModelType>
-LinearAlgebraShape linear_algebra_shape(const ModelType& model) {
-    return {.max_dimension = model.band_count, .max_matrices = model.kpoints.count()};
+LinearAlgebraShape linear_algebra_shape(const ModelType& model,
+                                        const BandSolverOptions& solver = {}) {
+    return {.max_dimension = matrix_dimension_for(solver, model.band_count),
+            .max_matrices = model.kpoints.count()};
 }
 
 struct Result {
@@ -169,8 +172,8 @@ ScfOptions all_double() {
 
 template <typename Real, typename ModelType>
 Result ground_state(const ModelType& model, const ScfOptions& options = {}) {
-    Workspace<Real> workspace(workspace_shape(model));
-    LinearAlgebra linear_algebra(linear_algebra_shape(model));
+    Workspace<Real> workspace(workspace_shape(model, options.solver));
+    LinearAlgebra linear_algebra(linear_algebra_shape(model, options.solver));
     GroundState<Real> state(model.system, workspace, linear_algebra, options);
 
     CoefficientBlock<Complex<Real>> psi("psi", model.kpoints.count(), model.band_count,
@@ -220,7 +223,7 @@ TEST_CASE("the converged energy does not depend on the path taken", "[scf]") {
     // step, but not the self-consistent state.
     const Model model;
     ScfOptions other;
-    other.solver.degree = 7;
+    other.solver.chebyshev.degree = 7;
     other.solver_passes = 2;
     other.first_solver_passes = 2;
 
@@ -232,6 +235,34 @@ TEST_CASE("the converged energy does not depend on the path taken", "[scf]") {
     for (int band = 0; band < 4; ++band) {
         REQUIRE(result.lowest_eigenvalues[band] ==
                 Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
+    }
+}
+
+TEST_CASE("the Davidson solver gives the ground state of the Chebyshev solver", "[scf]") {
+    const Model model;
+    const Result reference = ground_state<double>(model, all_double());
+    for (const SolverPrecision first :
+         {SolverPrecision::double_precision, SolverPrecision::single_precision,
+          SolverPrecision::single_precision_filter}) {
+        ScfOptions options;
+        options.solver.method = BandSolverMethod::davidson;
+        options.first_precision = first;
+        const Result result = ground_state<double>(model, options);
+
+        CAPTURE(result.last.number, reference.last.number);
+        REQUIRE(result.last.converged);
+        REQUIRE((result.precisions.front() == SolverPrecision::single_precision) ==
+                (first == SolverPrecision::single_precision));
+        REQUIRE(result.precisions.back() == SolverPrecision::double_precision);
+        // There is no filter that could work in another precision than the rest.
+        REQUIRE(result.iterations_in(SolverPrecision::single_precision_filter) == 0);
+        REQUIRE(result.last.energies.total() ==
+                Approx(reference.last.energies.total()).epsilon(1e-10));
+        REQUIRE(result.deviation_from_orthonormal < 1e-12);
+        for (int band = 0; band < 4; ++band) {
+            REQUIRE(result.lowest_eigenvalues[band] ==
+                    Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
+        }
     }
 }
 
@@ -348,7 +379,7 @@ TEST_CASE("a filter that would be too strong is weakened", "[scf][precision]") {
     const Model model;
     const double reference = ground_state<double>(model).last.energies.total();
     ScfOptions options;
-    options.solver.degree = 60;
+    options.solver.chebyshev.degree = 60;
     for (const SolverPrecision first :
          {SolverPrecision::single_precision, SolverPrecision::double_precision}) {
         options.first_precision = first;
@@ -495,6 +526,16 @@ TEMPLATE_TEST_CASE("iterations do not allocate or copy", "[scf]", float, double)
     REQUIRE(result.last.precision ==
             (std::same_as<TestType, float> ? SolverPrecision::single_precision
                                            : SolverPrecision::double_precision));
+    REQUIRE(result.allocations_after_second_iteration == 0);
+}
+
+TEST_CASE("iterations with the Davidson solver do not allocate or copy", "[scf]") {
+    const Model model;
+    ScfOptions options;
+    options.solver.method = BandSolverMethod::davidson;
+    const Result result = ground_state<double>(model, options);
+    REQUIRE(result.iterations_in(SolverPrecision::single_precision) > 2);
+    REQUIRE(result.iterations_in(SolverPrecision::double_precision) > 0);
     REQUIRE(result.allocations_after_second_iteration == 0);
 }
 

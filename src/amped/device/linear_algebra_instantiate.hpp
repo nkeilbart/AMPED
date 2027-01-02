@@ -29,6 +29,9 @@ namespace amped {
     template void LinearAlgebra::multiply_each<S>(DenseMatrixBatch<const S>,                       \
                                                   DenseMatrixBatch<const S>, DenseMatrixBatch<S>,  \
                                                   int, ProductPrecision);                          \
+    template void LinearAlgebra::multiply_adjoint_each<S>(                                         \
+        DenseMatrixBatch<const S>, DenseMatrixBatch<const S>, DenseMatrixBatch<S>, int,            \
+        ProductPrecision);                                                                         \
     template void LinearAlgebra::cholesky<S>(DenseMatrix<S>);                                      \
     template void LinearAlgebra::cholesky_each<S>(DenseMatrixBatch<S>);                            \
     template void LinearAlgebra::solve_upper_triangular<S>(DenseMatrix<const S>, BandBlock<S>);    \

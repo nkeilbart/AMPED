@@ -13,12 +13,12 @@
 // tridiagonal matrix T with diagonal alpha_j and off-diagonal beta_j whose
 // largest eigenvalue theta approaches the largest eigenvalue of H from below. The
 // bound returned is, after m steps,
-//     1.05 (theta + beta_m |y_m|),
+//     b + 0.05 |b|,   b = theta + beta_m |y_m|,
 // with y the normalized eigenvector of T that belongs to theta. The second term is the
 // norm of H x - theta x for the approximate eigenvector x: how far theta can still move.
 //
-// The margin assumes that the top lies above zero, as kinetic energies do. The bound is safe
-// in practice, not in theory. Without the margin of 5 %, the sum was between
+// The bound is safe in practice, not in theory. The margin assumes that the zero of energy is not
+// chosen so that the top lies close to it. Without the margin of 5 %, the sum was between
 // 3.4 % too low and 4.3 % too high in 240 runs from random vectors, with 2 to 10 steps, for
 // silicon in cells of 2 and 64 atoms.
 //
@@ -133,8 +133,9 @@ double spectrum_upper_bound(const Hamiltonian<Real>& hamiltonian, int steps,
         std::swap(current, next);
     }
     const double largest = detail::largest_eigenvalue(lanczos);
-    const double margin = 1.05;
-    return margin * (largest + beta * detail::last_component(lanczos, largest));
+    const double bound = largest + beta * detail::last_component(lanczos, largest);
+    const double margin = 0.05;
+    return bound + margin * std::abs(bound);
 }
 
 }  // namespace amped

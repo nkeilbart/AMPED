@@ -120,6 +120,28 @@ Value sum_over(const char* label, const Extents<Rank>& extent, const Kernel& ker
     return total;
 }
 
+/// Sums over the last index alone: result(i, j) = sum over l of what kernel(i, j, l, sum)
+/// adds to `sum`.
+template <typename Value, typename Kernel>
+void sum_over_last(const char* label, const Extents<3>& extent,
+                   const Kokkos::View<Value**, Kokkos::LayoutLeft, MemorySpace>& result,
+                   const Kernel& kernel) {
+    using Policy = Kokkos::TeamPolicy<ExecutionSpace>;
+    const std::int64_t columns = extent[1];
+    const std::int64_t terms = extent[2];
+    Kokkos::parallel_for(
+        label, Policy(static_cast<int>(extent[0] * columns), Kokkos::AUTO),
+        AMPED_KERNEL(const typename Policy::member_type& team) {
+            const std::int64_t i = team.league_rank() / columns;
+            const std::int64_t j = team.league_rank() % columns;
+            Value total{};
+            Kokkos::parallel_reduce(
+                Kokkos::TeamThreadRange(team, terms),
+                [&](std::int64_t l, Value& sum) { kernel(i, j, l, sum); }, total);
+            Kokkos::single(Kokkos::PerTeam(team), [&] { result(i, j) = total; });
+        });
+}
+
 /// The largest contribution of any index combination.
 ///
 /// The kernel has the form kernel(i, j, ..., Value& largest) and raises `largest`.

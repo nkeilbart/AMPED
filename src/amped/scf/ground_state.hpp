@@ -7,7 +7,7 @@
 // Hamiltonian. The ground state is the density that is consistent with itself.
 // It is found by iterating:
 //     1. improve the bands in the potential of the current input density
-//        (one pass of the Chebyshev solver; the bands need not be converged
+//        (one iteration of the eigensolver; the bands need not be converged
 //        while the density still changes)
 //     2. compute the density of the bands, the output density
 //     3. compute the total energy
@@ -31,7 +31,7 @@
 #include "amped/density/atomic_density.hpp"
 #include "amped/density/density.hpp"
 #include "amped/density/grid_functions.hpp"
-#include "amped/eigensolver/chebyshev_solver.hpp"
+#include "amped/eigensolver/make_band_solver.hpp"
 #include "amped/eigensolver/single_precision_solver.hpp"
 #include "amped/energy/ewald.hpp"
 #include "amped/energy/total_energy.hpp"
@@ -45,6 +45,7 @@
 
 #include <concepts>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -66,7 +67,9 @@ struct ScfOptions {
     int first_solver_passes = 4;
     int solver_passes = 1;
 
-    ChebyshevOptions solver;
+    /// The eigensolver. The workspace and the linear algebra must have been built for what it
+    /// needs: see scratch_blocks_for and matrix_dimension_for.
+    BandSolverOptions solver;
     MixingOptions mixing;
 
     /// The precision of the first iterations, for bands in double precision. The loop moves on
@@ -86,7 +89,7 @@ struct ScfIteration {
     /// Integral of |n_out - n_in| per electron.
     double density_change = 0;
     /// The residual of the bands in hartree, each counted with the electrons it holds (see
-    /// weighted_residual).
+    /// weighted_residual), as the solver reports it (BandSolver::iterate).
     double band_residual = 0;
     /// How the bands were solved for.
     SolverPrecision precision = SolverPrecision::double_precision;
@@ -121,6 +124,12 @@ inline std::vector<double> ion_charges(const Atoms& atoms,
     return charges;
 }
 
+/// The number of bands that a workspace was built for.
+template <RealScalar Real>
+int bands_in(Workspace<Real>& workspace) {
+    return static_cast<int>(workspace.band_matrices.borrow().view().extent(0));
+}
+
 }  // namespace detail
 
 template <RealScalar Real>
@@ -149,7 +158,8 @@ public:
           output_density_("amped::GroundState::output_density", points_),
           hamiltonian_(system.basis, system.projectors, potential_, workspace, linear_algebra,
                        options.products),
-          solver_(hamiltonian_, workspace, linear_algebra, options.solver, options.products),
+          solver_(make_band_solver<Real>(options.solver, hamiltonian_, workspace, linear_algebra,
+                                         detail::bands_in(workspace), options.products)),
           mixer_(system.density_grid, options.mixing) {
         local_pseudopotential(system.density_grid.basis(), system.atoms, system.pseudopotentials,
                               ion_potential_);
@@ -166,7 +176,7 @@ public:
         if constexpr (std::same_as<Real, double>) {
             if (options.first_precision != SolverPrecision::double_precision) {
                 single_.emplace(system.basis, system.projectors, potential_, workspace,
-                                linear_algebra, options.solver);
+                                linear_algebra, options.solver, detail::bands_in(workspace));
             }
         }
     }
@@ -196,14 +206,14 @@ public:
             iterate_in_single(*single_, precision, latest, psi, eigenvalues, observer);
         } else {
             fill_with_noise(psi);
-            solver_.prepare(psi, eigenvalues);
+            solver_->prepare(psi, eigenvalues);
         }
-        BandProblem<Real> bands{hamiltonian_, solver_, workspace_, psi, eigenvalues};
+        const BandProblem<Real> bands{hamiltonian_, *solver_, workspace_, psi, eigenvalues};
         if (single_ && precision.current() == SolverPrecision::single_precision_filter) {
-            bands.filter = filter_of(*single_);
+            filter_with(filter_of(*single_));
             iterate_on(bands, precision, latest, observer);
         }
-        bands.filter = {};
+        filter_with({});
         iterate_on(bands, precision, latest, observer);
         return latest;
     }
@@ -219,12 +229,10 @@ private:
     template <RealScalar P>
     struct BandProblem {
         const Hamiltonian<P>& hamiltonian;
-        ChebyshevSolver<P>& solver;
+        BandSolver<P>& solver;
         Workspace<P>& workspace;
         CoefficientBlock<Complex<P>>& psi;
         const VectorBatch<P>& eigenvalues;
-        /// Used in place of the solver's own filter, if set.
-        typename ChebyshevSolver<P>::Filter filter = {};
     };
 
     [[nodiscard]] double density_tolerance() const {
@@ -247,7 +255,12 @@ private:
             const SolverPrecision only = SolverPrecision::single_precision;
             return {only, only, density_tolerance()};
         }
-        return {options_.first_precision, SolverPrecision::double_precision, density_tolerance()};
+        const bool has_filter = options_.solver.method == BandSolverMethod::chebyshev;
+        SolverPrecision first = options_.first_precision;
+        if (!has_filter && first == SolverPrecision::single_precision_filter) {
+            first = SolverPrecision::double_precision;
+        }
+        return {first, SolverPrecision::double_precision, density_tolerance(), has_filter};
     }
 
     /// The first iterations, from random bands, with everything about the bands in single
@@ -271,7 +284,7 @@ private:
         }
         // The next iteration makes these bands orthonormal eigenvectors to double precision.
         // If there is none, that is done here, in the potential it would have used.
-        if (latest.number == options_.max_iterations) solver_.prepare(psi, eigenvalues);
+        if (latest.number == options_.max_iterations) solver_->prepare(psi, eigenvalues);
     }
 
     /// The Chebyshev filter in single precision, for bands in double.
@@ -279,6 +292,12 @@ private:
         return [&single](const FilterInterval& interval, int degree, const Block& psi) {
             if constexpr (std::same_as<Real, double>) single.filter(interval, degree, psi);
         };
+    }
+
+    /// Replaces the filter of the Chebyshev solver, or puts its own back if `filter` is empty.
+    void filter_with(typename ChebyshevSolver<Real>::Filter filter) {
+        auto* const chebyshev = dynamic_cast<ChebyshevSolver<Real>*>(solver_.get());
+        if (chebyshev != nullptr) chebyshev->filter_with(std::move(filter));
     }
 
     /// Iterates until the loop has converged, has run out of iterations or needs another
@@ -308,7 +327,7 @@ private:
         ScfIteration result;
         bands.solver.refresh_upper_bound();
         for (int pass = 0; pass < solver_passes; ++pass) {
-            result.band_residual = bands.solver.iterate(bands.psi, bands.eigenvalues, bands.filter);
+            result.band_residual = bands.solver.iterate(bands.psi, bands.eigenvalues);
         }
         {
             const auto grid = bands.workspace.grid_blocks.borrow();
@@ -370,7 +389,7 @@ private:
     VectorBatch<double> weights_;
 
     Hamiltonian<Real> hamiltonian_;
-    ChebyshevSolver<Real> solver_;
+    std::unique_ptr<BandSolver<Real>> solver_;
     /// For the iterations that use single precision, if any.
     std::optional<SinglePrecisionSolver> single_;
     DensityMixer mixer_;

@@ -22,8 +22,9 @@ Kokkos::Tools::Experimental::EventSet previous_callbacks;
 
 // Kokkos calls these with details of each event. Only the count is needed.
 void on_allocation(Kokkos::Tools::SpaceHandle /*space*/, const char* /*label*/,
-                   const void* /*address*/, std::uint64_t /*bytes*/) {
-    ++allocation_count;
+                   const void* /*address*/, std::uint64_t bytes) {
+    // Kokkos asks for zero bytes of scratch whenever a team loop needs none.
+    if (bytes > 0) ++allocation_count;
 }
 
 void on_deep_copy(Kokkos::Tools::SpaceHandle /*to_space*/, const char* /*to_label*/,

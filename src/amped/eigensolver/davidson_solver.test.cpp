@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "amped/eigensolver/davidson_solver.hpp"
+
+#include "amped/device/allocation_counter.hpp"
+#include "amped/eigensolver/testing.hpp"
+
+#include <catch2/catch_template_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <cmath>
+#include <concepts>
+#include <stdexcept>
+#include <vector>
+
+namespace amped::davidson_solver_test {
+
+namespace {
+
+using System = testing::ModelSystem;
+
+constexpr int band_count = 12;
+/// The highest bands of a block converge last.
+constexpr int compared_bands = 8;
+
+template <typename Real>
+testing::SolverSetup<Real> setup_for(const System& system, const DavidsonOptions& options = {}) {
+    return {.system = system,
+            .band_count = band_count,
+            .scratch_blocks = davidson_scratch_blocks(options),
+            .matrix_dimension = davidson_matrix_dimension(options, band_count)};
+}
+
+/// The largest error of the lowest eigenvalues.
+template <typename Real>
+double largest_error(const VectorBatch<Real>& eigenvalues,
+                     const std::vector<std::vector<double>>& reference) {
+    const auto host = host_copy(eigenvalues);
+    double largest = 0;
+    for (std::size_t k = 0; k < reference.size(); ++k) {
+        for (int band = 0; band < compared_bands; ++band) {
+            largest = std::max(largest, std::abs(host(band, k) - reference[k][band]));
+        }
+    }
+    return largest;
+}
+
+}  // namespace
+
+TEMPLATE_TEST_CASE("Davidson iterations give the eigenvalues of the full matrix", "[eigensolver]",
+                   float, double) {
+    using Real = TestType;
+    const System system;
+    const DavidsonOptions options{.corrections = GENERATE(1, 2, 3, 4)};
+    auto setup = setup_for<Real>(system, options);
+    // Noise in the padding as well: it must not turn up as eigenvalues of zero.
+    fill_with_noise(setup.psi);
+    DavidsonSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                band_count, options);
+    const double first_residual = solver.prepare(setup.psi, setup.eigenvalues);
+    double residual = first_residual;
+    // Far more than needed: corrections that are only rounding must do no harm.
+    for (int i = 0; i < 30; ++i) residual = solver.iterate(setup.psi, setup.eigenvalues);
+
+    CAPTURE(options.corrections, first_residual, residual);
+    REQUIRE(residual < 1e-2 * first_residual);
+    const bool single = std::same_as<Real, float>;
+    REQUIRE(testing::deviation_from_orthonormal(setup.linear_algebra, setup.psi) <
+            (single ? 5e-5 : 1e-11));
+    const auto reference = testing::dense_eigenvalues(system, setup.potential);
+    REQUIRE(largest_error(setup.eigenvalues, reference) < (single ? 2e-5 : 1e-8));
+}
+
+TEMPLATE_TEST_CASE("Davidson iterations do not depend on the zero of energy", "[eigensolver]",
+                   float, double) {
+    using Real = TestType;
+    const System system;
+    const auto reference = testing::dense_eigenvalues(system, testing::model_potential(system));
+    for (const double shift : {-300.0, 300.0}) {
+        auto setup = setup_for<Real>(system);
+        const Vector<double> potential = setup.potential;
+        for_each(
+            "shift", extents(potential.extent(0)),
+            AMPED_KERNEL(int point) { potential(point) += shift; });
+        DavidsonSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                    band_count);
+        solver.prepare(setup.psi, setup.eigenvalues);
+        for (int i = 0; i < 30; ++i) solver.iterate(setup.psi, setup.eigenvalues);
+        const VectorBatch<Real> eigenvalues = setup.eigenvalues;
+        for_each(
+            "shift_back", extents(eigenvalues.extent(0), eigenvalues.extent(1)),
+            AMPED_KERNEL(int band, int k) { eigenvalues(band, k) -= Real(shift); });
+        CAPTURE(shift);
+        REQUIRE(largest_error(eigenvalues, reference) < (std::same_as<Real, float> ? 5e-3 : 1e-8));
+    }
+}
+
+TEST_CASE("the gain of a Davidson iteration does not depend on the cutoff", "[eigensolver]") {
+    const auto iterations_to_converge = [](double cutoff) {
+        const System system(cutoff);
+        auto setup = setup_for<double>(system);
+        DavidsonSolver<double> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                      band_count);
+        fill_with_noise(setup.psi);
+        solver.prepare(setup.psi, setup.eigenvalues);
+        int iterations = 1;
+        while (solver.iterate(setup.psi, setup.eigenvalues) > 1e-4 && iterations < 50) ++iterations;
+        return iterations;
+    };
+    const int low = iterations_to_converge(10);
+    const int high = iterations_to_converge(40);
+    CAPTURE(low, high);
+    REQUIRE(low < 20);
+    REQUIRE(high <= low + 2);
+}
+
+TEST_CASE("the residual of Davidson iterations is that before the last correction",
+          "[eigensolver]") {
+    // With one correction this is the residual of the bands that iterate() is given.
+    const System system;
+    const DavidsonOptions options{.corrections = 1};
+    auto setup = setup_for<double>(system, options);
+    DavidsonSolver<double> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                  band_count, options);
+    const VectorBatch<double> weights("weights", band_count, system.kpoints.count());
+    for_each(
+        "weights", extents(band_count, system.kpoints.count()),
+        AMPED_KERNEL(int band, int k) { weights(band, k) = band < 5 ? 1.0 + k : 0.0; });
+    solver.weigh_residual(weights);
+    const double before = solver.prepare(setup.psi, setup.eigenvalues);
+    REQUIRE(std::abs(solver.iterate(setup.psi, setup.eigenvalues) - before) < 1e-10 * before);
+}
+
+TEST_CASE("the preconditioner keeps small kinetic energies and divides by large ones",
+          "[eigensolver]") {
+    const PlaneWaveTable<double> kinetic_energy("kinetic_energy", 1, 3);
+    copy_from_host(std::vector<double>{0.0, 1.5, 1.5e4}, kinetic_energy);
+    const VectorBatch<double> band_energy("band_energy", 3, 1);
+    copy_from_host(std::vector<double>{1.0, 10.0, 0.0}, vector_at(band_energy, 0));
+    const CoefficientBlock<Complex<double>> residual("residual", 1, 3, 3);
+    for_each(
+        "ones", extents(3, 3),
+        AMPED_KERNEL(int band, int g) { residual(0, band, g) = Complex<double>(1); });
+    detail::precondition(kinetic_energy, band_energy, residual);
+    const auto host = host_copy(residual);
+    REQUIRE(host(0, 0, 0).real() == 1);
+    REQUIRE(std::abs(host(0, 0, 1).real() - 65.0 / 81.0) < 1e-14);  // x = 1
+    REQUIRE(std::abs(host(0, 0, 2).real() * 2e4 - 1) < 1e-3);       // x = 1e4
+    REQUIRE(std::abs(host(0, 1, 2).real() * 2e3 - 1) < 1e-2);       // x = 1e3
+    // A band without kinetic energy.
+    for (int g = 0; g < 3; ++g) REQUIRE(std::isfinite(host(0, 2, g).real()));
+}
+
+TEST_CASE("corrections are limited to what the plane waves allow", "[eigensolver]") {
+    const System system(1.5);
+    const int plane_waves = std::ranges::min(system.basis.counts());
+    REQUIRE(plane_waves >= 2 * band_count);
+    REQUIRE(plane_waves < 4 * band_count);
+    auto setup = setup_for<double>(system);
+    DavidsonSolver<double> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                  band_count);
+    solver.prepare(setup.psi, setup.eigenvalues);
+    for (int i = 0; i < 20; ++i) solver.iterate(setup.psi, setup.eigenvalues);
+    const auto reference = testing::dense_eigenvalues(system, setup.potential);
+    REQUIRE(largest_error(setup.eigenvalues, reference) < 1e-8);
+
+    REQUIRE_THROWS_AS(DavidsonSolver<double>(setup.hamiltonian, setup.workspace,
+                                             setup.linear_algebra, plane_waves),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS(DavidsonSolver<double>(setup.hamiltonian, setup.workspace,
+                                             setup.linear_algebra, band_count, {.corrections = 0}),
+                      std::invalid_argument);
+}
+
+TEMPLATE_TEST_CASE("a Davidson iteration does not allocate or copy", "[eigensolver]", float,
+                   double) {
+    using Real = TestType;
+    const System system;
+    auto setup = setup_for<Real>(system);
+    DavidsonSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                band_count);
+    solver.prepare(setup.psi, setup.eigenvalues);
+
+    const AllocationCounter counter;
+    for (int repetition = 0; repetition < 3; ++repetition) {
+        solver.iterate(setup.psi, setup.eigenvalues);
+    }
+    REQUIRE(counter.allocations() == 0);
+    REQUIRE(counter.deep_copies() == 0);
+}
+
+}  // namespace amped::davidson_solver_test

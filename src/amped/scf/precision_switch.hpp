@@ -30,9 +30,14 @@ enum class SolverPrecision {
 class PrecisionSwitch {
 public:
     /// Starts with `first` and never goes beyond `last`. `density_tolerance` is the density
-    /// change at which the loop ends.
-    PrecisionSwitch(SolverPrecision first, SolverPrecision last, double density_tolerance)
-        : current_(first), last_(last), density_tolerance_(density_tolerance) {}
+    /// change at which the loop ends. A solver without a filter goes from single precision
+    /// directly to double.
+    PrecisionSwitch(SolverPrecision first, SolverPrecision last, double density_tolerance,
+                    bool has_filter = true)
+        : current_(first),
+          last_(last),
+          density_tolerance_(density_tolerance),
+          has_filter_(has_filter) {}
 
     [[nodiscard]] SolverPrecision current() const { return current_; }
 
@@ -58,6 +63,7 @@ private:
     SolverPrecision current_;
     SolverPrecision last_;
     double density_tolerance_;
+    bool has_filter_;
     /// The iterations done in the current precision.
     std::vector<Iteration> done_;
 };

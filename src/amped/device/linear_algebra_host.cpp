@@ -295,6 +295,17 @@ void LinearAlgebra::multiply_each(Input<DenseMatrixBatch<const S>> left,
 }
 
 template <Scalar S>
+void LinearAlgebra::multiply_adjoint_each(Input<DenseMatrixBatch<const S>> left,
+                                          Input<DenseMatrixBatch<const S>> right,
+                                          DenseMatrixBatch<S> product, int columns,
+                                          ProductPrecision /*precision*/) {
+    detail::require_adjoint_products_fit(left, right, product, columns);
+    backend_->multiply<S>(adjoint<S>, detail::adjoint_product_shape(left, columns),
+                          column_major(left), column_major(right), column_major(product),
+                          Keep::nothing);
+}
+
+template <Scalar S>
 void LinearAlgebra::cholesky(DenseMatrix<S> matrix) {
     detail::require_square("cholesky", matrix, backend_->max_dimension);
     const int n = static_cast<int>(matrix.extent(0));

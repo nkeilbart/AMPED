@@ -98,6 +98,12 @@ TEST_CASE("the stall of one precision does not count in the next", "[scf][precis
     REQUIRE(precision.current() == in_double);
 }
 
+TEST_CASE("without a filter bands go directly to double", "[scf][precision]") {
+    PrecisionSwitch precision(in_single, in_double, 1e-7, false);
+    precision.update(1e-3, at_rounding, largest_eigenvalue);
+    REQUIRE(precision.current() == in_double);
+}
+
 TEST_CASE("the precision never goes beyond the last one allowed", "[scf][precision]") {
     PrecisionSwitch precision = starting_with(in_single, in_single);
     for (int i = 0; i < 10; ++i) precision.update(1e-10, 1e-10, largest_eigenvalue);

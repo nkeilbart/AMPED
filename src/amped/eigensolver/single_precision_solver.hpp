@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Hamiltonian and the Chebyshev solver in single precision, as helpers of a
+// The Hamiltonian and an eigensolver in single precision, as helpers of a
 // calculation whose bands end up in double.
 //
 // On many GPUs single precision is several times faster. It can take over work in two ways:
-//     - The filter alone. Bands in double precision are converted, filtered and converted
+//     - The Chebyshev filter alone. Bands in double precision are converted, filtered and converted
 //       back. The filter only has to turn the bands toward the lowest eigenvectors. The
 //       eigenvectors themselves come from the Rayleigh-Ritz step, which stays in double, so
 //       the rounding enters the energy at second order. It does not build up either, because
@@ -16,7 +16,10 @@
 #pragma once
 
 #include "amped/device/workspace_loan.hpp"
-#include "amped/eigensolver/chebyshev_solver.hpp"
+#include "amped/eigensolver/chebyshev_filter.hpp"
+#include "amped/eigensolver/make_band_solver.hpp"
+
+#include <memory>
 
 namespace amped {
 
@@ -24,14 +27,17 @@ class SinglePrecisionSolver {
 public:
     /// `local_potential` is the array of the double-precision Hamiltonian, so that both
     /// always see the same potential. `scratch` is lent out by each use. The basis, the
-    /// scratch and the linear algebra must outlive this object.
+    /// scratch and the linear algebra must outlive this object. `options` and `bands` are for
+    /// solver().
     SinglePrecisionSolver(const PlaneWaveBasis& basis, const NonlocalProjectors& projectors,
                           const Vector<double>& local_potential, Workspace<double>& scratch,
-                          LinearAlgebra& linear_algebra, const ChebyshevOptions& options)
+                          LinearAlgebra& linear_algebra, const BandSolverOptions& options,
+                          int bands)
         : lender_(scratch),
           hamiltonian_(built_on_loan(basis, projectors, local_potential, scratch, workspace_,
                                      linear_algebra)),
-          solver_(hamiltonian_, workspace_, linear_algebra, options) {}
+          solver_(make_band_solver<float>(options, hamiltonian_, workspace_, linear_algebra, bands,
+                                          ProductPrecision::native)) {}
 
     // The Hamiltonian and the solver refer to the workspace in this object.
     SinglePrecisionSolver(const SinglePrecisionSolver&) = delete;
@@ -55,7 +61,7 @@ public:
 
     [[nodiscard]] Workspace<float>& workspace() { return workspace_; }
     [[nodiscard]] const Hamiltonian<float>& hamiltonian() const { return hamiltonian_; }
-    [[nodiscard]] ChebyshevSolver<float>& solver() { return solver_; }
+    [[nodiscard]] BandSolver<float>& solver() { return *solver_; }
 
 private:
     /// Building a Hamiltonian plans its FFTs on scratch.
@@ -71,7 +77,7 @@ private:
     Workspace<double>& lender_;
     Workspace<float> workspace_;
     Hamiltonian<float> hamiltonian_;
-    ChebyshevSolver<float> solver_;
+    std::unique_ptr<BandSolver<float>> solver_;
 };
 
 }  // namespace amped

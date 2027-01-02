@@ -144,6 +144,13 @@ public:
                        Input<DenseMatrixBatch<const S>> right, DenseMatrixBatch<S> product,
                        int columns, ProductPrecision precision = ProductPrecision::native);
 
+    /// product(i, j, k) = sum_l conj(left(l, i, k)) * right(l, j, k) for the first
+    /// `columns` columns j. As multiply_each, with the adjoint of `left`.
+    template <Scalar S>
+    void multiply_adjoint_each(Input<DenseMatrixBatch<const S>> left,
+                               Input<DenseMatrixBatch<const S>> right, DenseMatrixBatch<S> product,
+                               int columns, ProductPrecision precision = ProductPrecision::native);
+
     /// Replaces the upper triangle of a Hermitian positive-definite matrix by its
     /// Cholesky factor R, where matrix = R^H R. The lower triangle is not touched.
     /// Throws if the matrix is not positive definite.
