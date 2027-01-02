@@ -338,6 +338,7 @@ private:
         while (latest.number < options_.max_iterations && !latest.converged &&
                precision.current() == current) {
             const int number = latest.number + 1;
+            bands.solver.finish_bands_below(good_enough_residual(latest));
             latest =
                 iterate(number == 1 ? options_.first_solver_passes : options_.solver_passes, bands);
             latest.number = number;
@@ -347,6 +348,15 @@ private:
                              bands.solver.upper_bound());
             if (observer) observer(latest);
         }
+    }
+
+    /// The residual in hartree below which a band need not be improved in the next iteration:
+    /// small compared with the error of the density, which is about its last change. With 0.08
+    /// in place of 0.05, one of four silicon cells needed an iteration more. Far from the ground
+    /// state every correction pays. The answer is then zero: no band is good enough.
+    [[nodiscard]] static double good_enough_residual(const ScfIteration& latest) {
+        const bool near_ground_state = latest.density_change < 1e-5;
+        return near_ground_state ? 0.05 * latest.density_change : 0;
     }
 
     /// One iteration: steps 1 to 4 of the description at the top of the file.

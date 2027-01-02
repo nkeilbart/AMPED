@@ -9,6 +9,7 @@
 #include <cmath>
 #include <concepts>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace amped::subspace_problem_test {
@@ -39,7 +40,9 @@ template <typename S>
 void set_products(LinearAlgebra& linear_algebra, const Blocks<S>& space,
                   SubspaceProblem<RealOf<S>>& problem) {
     const DenseMatrixBatch<S> products("products", vectors_per_block, vectors_per_block, kpoints);
+    problem.start();
     for (int column = 0; column < blocks; ++column) {
+        if (column > 0) problem.add_block(vectors_per_block);
         const CoefficientBlock<S>& block = space[column];
         const CoefficientBlock<S> h_block("h_block", kpoints, vectors_per_block, coefficients);
         for_each(
@@ -87,7 +90,7 @@ TEMPLATE_TEST_CASE("vectors that span everything give the eigenvectors of H", "[
     }
     SubspaceProblem<Real> problem(kpoints, vectors_per_block, blocks);
     set_products<S>(linear_algebra, space, problem);
-    problem.solve(linear_algebra, blocks, highest_energy);
+    problem.solve(linear_algebra, highest_energy);
 
     // The energy added to the corrections (see unpack_scaled) shifts eigenvalues by this much.
     const Real tolerance = std::same_as<Real, float> ? Real(3e-3) : Real(1e-10);
@@ -104,10 +107,12 @@ TEMPLATE_TEST_CASE("vectors that span everything give the eigenvectors of H", "[
     const CoefficientBlock<S> found("found", kpoints, vectors_per_block, coefficients);
     const CoefficientBlock<S> minus_scaled("minus_scaled", kpoints, vectors_per_block,
                                            coefficients);
+    BandSelection all(vectors_per_block, kpoints);
+    all.select_all();
     for (int block = 0; block < blocks; ++block) {
-        problem.coefficients_of(block, part);
+        problem.coefficients_of(block, all.selected(), part);
         linear_algebra.rotate_add_each<S>(space[block], part, found);
-        problem.minus_energy_times_coefficients(block, part);
+        problem.minus_energy_times_coefficients(block, all.selected(), part);
         linear_algebra.rotate_add_each<S>(space[block], part, minus_scaled);
     }
     const auto vectors = host_copy(found);
@@ -144,7 +149,7 @@ TEMPLATE_TEST_CASE("vectors that vanish or repeat others do no harm", "[eigensol
     }
     SubspaceProblem<Real> problem(kpoints, vectors_per_block, blocks);
     set_products<S>(linear_algebra, space, problem);
-    problem.solve(linear_algebra, blocks, highest_energy);
+    problem.solve(linear_algebra, highest_energy);
 
     const Real tolerance = std::same_as<Real, float> ? Real(1e-2) : Real(1e-9);
     const auto eigenvalues = host_copy(problem.eigenvalues());
@@ -188,6 +193,7 @@ TEST_CASE("eigenvectors and residuals in single precision give energies to doubl
     SubspaceProblem<double> problem(kpoints, vectors_per_block, 2,
                                     std::numeric_limits<float>::epsilon());
     problem.start_from_eigenvectors(energies);
+    problem.add_block(vectors_per_block);
     const DenseMatrixBatch<S> products("products", vectors_per_block, vectors_per_block, kpoints);
     linear_algebra.overlap_each<S>(bands, corrections, products);
     problem.set_overlaps(0, 1, products);
@@ -197,12 +203,14 @@ TEST_CASE("eigenvectors and residuals in single precision give energies to doubl
     problem.set_overlaps(1, 1, products);
     linear_algebra.overlap_each<S>(h_corrections, corrections, products);
     problem.set_hamiltonian(1, 1, products);
-    problem.solve(linear_algebra, 2, highest_energy);
+    problem.solve(linear_algebra, highest_energy);
 
     // The energies were wrong by 2e-10. The coefficient of the correction is -tan(a) / a.
     const DenseMatrixBatch<Complex<double>> part("part", vectors_per_block, vectors_per_block,
                                                  kpoints);
-    problem.coefficients_of(1, part);
+    BandSelection all(vectors_per_block, kpoints);
+    all.select_all();
+    problem.coefficients_of(1, all.selected(), part);
     const auto found = host_copy(problem.eigenvalues());
     const auto coefficient = host_copy(part);
     for (int k = 0; k < kpoints; ++k) {
@@ -212,6 +220,14 @@ TEST_CASE("eigenvectors and residuals in single precision give energies to doubl
             REQUIRE(std::abs(Kokkos::abs(coefficient(i, i, k)) - 1) < 2e-3);
         }
     }
+}
+
+TEST_CASE("blocks without room are refused", "[eigensolver]") {
+    SubspaceProblem<double> problem(kpoints, vectors_per_block, 2);
+    problem.start();
+    REQUIRE_THROWS_AS(problem.add_block(vectors_per_block + 1), std::invalid_argument);
+    problem.add_block(vectors_per_block - 1);
+    REQUIRE_THROWS_AS(problem.add_block(2), std::invalid_argument);
 }
 
 }  // namespace amped::subspace_problem_test

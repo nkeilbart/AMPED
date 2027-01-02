@@ -169,6 +169,55 @@ TEST_CASE("the residual of Davidson iterations is that before the last correctio
     REQUIRE(std::abs(solver.iterate(setup.psi, setup.eigenvalues) - before) < 1e-10 * before);
 }
 
+TEMPLATE_TEST_CASE("bands are improved until they are good enough, and no further", "[eigensolver]",
+                   float, double) {
+    using Real = TestType;
+    const System system;
+    auto setup = setup_for<Real>(system);
+    DavidsonSolver<Real> solver(setup.hamiltonian, setup.workspace, setup.linear_algebra,
+                                band_count);
+    const VectorBatch<double> weights("weights", band_count, system.kpoints.count());
+    for_each(
+        "weights", extents(compared_bands, system.kpoints.count()),
+        AMPED_KERNEL(int band, int k) { weights(band, k) = 1; });
+    solver.weigh_residual(weights);
+    const double start = solver.prepare(setup.psi, setup.eigenvalues);
+
+    const double good_enough = 1e-3;
+    REQUIRE(start > 10 * good_enough);
+    solver.finish_bands_below(good_enough);
+    double residual = start;
+    for (int i = 0; i < 20; ++i) residual = solver.iterate(setup.psi, setup.eigenvalues);
+    REQUIRE(residual < good_enough);
+    REQUIRE(testing::deviation_from_orthonormal(setup.linear_algebra, setup.psi) <
+            (std::same_as<Real, float> ? 1e-4 : 1e-10));
+    // The error of an eigenvalue is at most the residual, and much less if others are far away.
+    const auto reference = testing::dense_eigenvalues(system, setup.potential);
+    REQUIRE(largest_error(setup.eigenvalues, reference) < 5e-3);
+
+    // All occupied bands are finished now. Empty ones that are not still get a correction.
+    REQUIRE(solver.iterate(setup.psi, setup.eigenvalues) < good_enough);
+    // Nothing at all is left to do here.
+    solver.finish_bands_below(1e3);
+    const auto before = host_copy(setup.eigenvalues);
+    solver.iterate(setup.psi, setup.eigenvalues);
+    const auto after = host_copy(setup.eigenvalues);
+    for (int k = 0; k < system.kpoints.count(); ++k) {
+        for (int band = 0; band < band_count; ++band) {
+            CAPTURE(k, band);
+            REQUIRE(std::abs(after(band, k) - before(band, k)) < 1e-5);
+        }
+    }
+    REQUIRE(testing::deviation_from_orthonormal(setup.linear_algebra, setup.psi) <
+            (std::same_as<Real, float> ? 1e-4 : 1e-10));
+
+    // And back to work on all bands.
+    solver.finish_bands_below(0);
+    for (int i = 0; i < 20; ++i) solver.iterate(setup.psi, setup.eigenvalues);
+    REQUIRE(largest_error(setup.eigenvalues, reference) <
+            (std::same_as<Real, float> ? 5e-3 : 1e-8));
+}
+
 TEST_CASE("the preconditioner keeps small kinetic energies and divides by large ones",
           "[eigensolver]") {
     const PlaneWaveTable<double> kinetic_energy("kinetic_energy", 1, 3);
@@ -180,7 +229,9 @@ TEST_CASE("the preconditioner keeps small kinetic energies and divides by large 
         "ones", extents(3, 3),
         AMPED_KERNEL(int band, int g) { residual(0, band, g) = Complex<double>(1); });
     const CoefficientBlock<Complex<double>> correction("correction", 1, 3, 3);
-    detail::precondition(kinetic_energy, band_energy, residual, correction);
+    BandSelection all(3, 1);
+    all.select_all();
+    detail::precondition(kinetic_energy, band_energy, all.selected(), residual, correction);
     const auto host = host_copy(correction);
     REQUIRE(host(0, 0, 0).real() == 1);
     REQUIRE(std::abs(host(0, 0, 1).real() - 65.0 / 81.0) < 1e-14);  // x = 1
@@ -221,7 +272,8 @@ TEMPLATE_TEST_CASE("a Davidson iteration does not allocate or copy", "[eigensolv
     solver.prepare(setup.psi, setup.eigenvalues);
 
     const AllocationCounter counter;
-    for (int repetition = 0; repetition < 3; ++repetition) {
+    for (const double good_enough : {0.0, 1e-2, 1e3}) {
+        solver.finish_bands_below(good_enough);
         solver.iterate(setup.psi, setup.eigenvalues);
     }
     REQUIRE(counter.allocations() == 0);

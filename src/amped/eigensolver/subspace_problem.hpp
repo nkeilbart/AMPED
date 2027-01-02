@@ -24,41 +24,45 @@
 
 #include "amped/device/linear_algebra.hpp"
 #include "amped/device/parallel.hpp"
+#include "amped/eigensolver/band_selection.hpp"
 
 #include <array>
 #include <limits>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace amped {
 
 namespace detail {
 
-/// Puts `overlaps`, the products of block `row` with block `column`, into G.
+/// Puts `overlaps`, the products of one block with another, into G. `row` and `column` are where
+/// the vectors of the two blocks start.
 template <RealScalar BlockReal, RealScalar Real>
 void store_overlaps(const DenseMatrixBatch<Complex<BlockReal>>& overlaps, int row, int column,
                     const DenseMatrixBatch<Complex<Real>>& products) {
-    const int n = static_cast<int>(overlaps.extent(0));
     for_each(
-        "store_overlaps", extents(n, n, overlaps.extent(2)), AMPED_KERNEL(int i, int j, int k) {
+        "store_overlaps", extents(overlaps.extent(0), overlaps.extent(1), overlaps.extent(2)),
+        AMPED_KERNEL(int i, int j, int k) {
             if (row < column || i <= j) {
-                products(row * n + i, column * n + j, k) = Complex<Real>(overlaps(i, j, k));
+                products(row + i, column + j, k) = Complex<Real>(overlaps(i, j, k));
             }
         });
 }
 
-/// Puts `elements`, those of H between block `row` and block `column`, into A.
+/// Puts `elements`, those of H between two blocks, into A. `row` and `column` as above.
 template <RealScalar BlockReal, RealScalar Real>
 void store_hamiltonian(const DenseMatrixBatch<Complex<BlockReal>>& elements, int row, int column,
                        const DenseMatrixBatch<Complex<Real>>& products,
                        const VectorBatch<Real>& diagonal) {
-    const int n = static_cast<int>(elements.extent(0));
     for_each(
-        "store_hamiltonian", extents(n, n, elements.extent(2)), AMPED_KERNEL(int i, int j, int k) {
+        "store_hamiltonian", extents(elements.extent(0), elements.extent(1), elements.extent(2)),
+        AMPED_KERNEL(int i, int j, int k) {
             if (row < column || i < j) {
-                products(column * n + j, row * n + i, k) =
-                    Kokkos::conj(Complex<Real>(elements(i, j, k)));
+                products(column + j, row + i, k) = Kokkos::conj(Complex<Real>(elements(i, j, k)));
             } else if (i == j) {
-                diagonal(row * n + i, k) = elements(i, i, k).real();
+                diagonal(row + i, k) = elements(i, i, k).real();
             }
         });
 }
@@ -76,15 +80,14 @@ void store_eigenvectors(const VectorBatch<Real>& energies,
         });
 }
 
-/// A += energies * G between the first block and block `column`.
+/// A += energies * G between the first block and the one whose vectors start at `column`.
 template <RealScalar Real>
-void add_energies(const VectorBatch<Real>& energies, int column,
+void add_energies(const VectorBatch<Real>& energies, int column, int columns,
                   const DenseMatrixBatch<Complex<Real>>& products) {
-    const int n = static_cast<int>(energies.extent(0));
     for_each(
-        "add_energies", extents(n, n, energies.extent(1)), AMPED_KERNEL(int i, int j, int k) {
-            products(column * n + j, i, k) +=
-                energies(i, k) * Kokkos::conj(products(i, column * n + j, k));
+        "add_energies", extents(energies.extent(0), columns, energies.extent(1)),
+        AMPED_KERNEL(int i, int j, int k) {
+            products(column + j, i, k) += energies(i, k) * Kokkos::conj(products(i, column + j, k));
         });
 }
 
@@ -138,30 +141,37 @@ void scale_rows(const DenseMatrixBatch<Complex<Real>>& rows, const VectorBatch<R
         AMPED_KERNEL(int i, int j, int k) { rows(i, j, k) *= scale(i, k); });
 }
 
-/// part(i, j) = eigenvectors(first + i, j)
+/// part(i, slot) = eigenvectors(first + i, j) for the eigenvector j that belongs to the band in
+/// this slot. Zero for an empty slot.
 template <RealScalar Real, RealScalar BlockReal>
 void take_rows(const DenseMatrixBatch<Complex<Real>>& eigenvectors, int first,
-               const DenseMatrixBatch<Complex<BlockReal>>& part) {
+               const SelectedBands& selected, const DenseMatrixBatch<Complex<BlockReal>>& part) {
     for_each(
         "take_rows", extents(part.extent(0), part.extent(1), part.extent(2)),
-        AMPED_KERNEL(int i, int j, int k) {
-            part(i, j, k) = Complex<BlockReal>(eigenvectors(first + i, j, k));
+        AMPED_KERNEL(int i, int slot, int k) {
+            const int j = selected.band(slot, k);
+            part(i, slot, k) = Complex<BlockReal>(
+                j == SelectedBands::none ? Complex<Real>(0) : eigenvectors(first + i, j, k));
         });
 }
 
-/// part(i, j) = eigenvectors(first + i, j) * (energies(i) - eigenvalues(j)), with energies of
-/// zero if the array is empty.
+/// The same times energies(i) - eigenvalues(j), with energies of zero if the array is empty.
 template <RealScalar Real, RealScalar BlockReal>
 void take_rows_times_energies(const DenseMatrixBatch<Complex<Real>>& eigenvectors, int first,
                               const VectorBatch<Real>& energies,
-                              const VectorBatch<Real>& eigenvalues,
+                              const VectorBatch<Real>& eigenvalues, const SelectedBands& selected,
                               const DenseMatrixBatch<Complex<BlockReal>>& part) {
     const bool without_energies = energies.empty();
     for_each(
         "take_rows_times_energies", extents(part.extent(0), part.extent(1), part.extent(2)),
-        AMPED_KERNEL(int i, int j, int k) {
+        AMPED_KERNEL(int i, int slot, int k) {
+            const int j = selected.band(slot, k);
+            if (j == SelectedBands::none) {
+                part(i, slot, k) = Complex<BlockReal>(0);
+                return;
+            }
             const Real energy = without_energies ? Real(0) : energies(i, k);
-            part(i, j, k) =
+            part(i, slot, k) =
                 Complex<BlockReal>((energy - eigenvalues(j, k)) * eigenvectors(first + i, j, k));
         });
 }
@@ -176,6 +186,7 @@ public:
 
     /// Room for up to `blocks` blocks of `bands` vectors at each of `kpoints` k-points.
     /// `rounding` is the machine epsilon of the lowest precision that any block is in.
+    /// Each use begins with start() or start_from_eigenvectors().
     SubspaceProblem(int kpoints, int bands, int blocks,
                     double rounding = std::numeric_limits<Real>::epsilon())
         : bands_(bands),
@@ -185,15 +196,33 @@ public:
           work_{Matrices(room("work0"), blocks * bands, blocks * bands, kpoints),
                 Matrices(room("work1"), blocks * bands, blocks * bands, kpoints)},
           scales_(room("scales"), blocks * bands, kpoints),
-          eigenvalues_(room("eigenvalues"), blocks * bands, kpoints) {}
+          eigenvalues_(room("eigenvalues"), blocks * bands, kpoints) {
+        starts_.reserve(blocks + 1);
+    }
 
-    /// Says that the first block holds orthonormal eigenvectors within the space they span, with
-    /// these energies. From now on R = H V_0 - V_0 e_0 stands for H times the first block,
-    /// in what set_hamiltonian() takes and minus_energy_times_coefficients() gives. The array is
-    /// not copied: it must keep its values while this problem is in use.
+    /// Begins a new problem, whose first block has as many vectors as there are bands.
+    void start() {
+        starts_.assign({0, bands_});
+        energies_ = {};
+    }
+
+    /// As start(), for a first block that holds orthonormal eigenvectors within the space they
+    /// span, with these energies. R = H V_0 - V_0 e_0 stands for H times the first block, in what
+    /// set_hamiltonian() takes and minus_energy_times_coefficients() gives. The array is not
+    /// copied: it must keep its values while this problem is in use.
     void start_from_eigenvectors(const VectorBatch<Real>& energies) {
+        start();
         energies_ = energies;
         detail::store_eigenvectors(energies, products_, diagonal_);
+    }
+
+    /// Adds a block of `vectors` vectors, at most as many as there are bands.
+    void add_block(int vectors) {
+        const int end = starts_.back() + vectors;
+        if (vectors > bands_ || std::cmp_greater(end, products_.extent(0))) {
+            throw std::invalid_argument("SubspaceProblem: no room for the block");
+        }
+        starts_.push_back(end);
     }
 
     /// Takes the overlaps of the vectors of block `row` with those of block `column`, and then
@@ -201,23 +230,26 @@ public:
     /// first block of eigenvectors.
     template <RealScalar BlockReal>
     void set_overlaps(int row, int column, const DenseMatrixBatch<Complex<BlockReal>>& overlaps) {
-        detail::store_overlaps(overlaps, row, column, products_);
+        detail::store_overlaps(overlaps, starts_[row], starts_[column], products_);
     }
     template <RealScalar BlockReal>
     void set_hamiltonian(int row, int column,
                          const DenseMatrixBatch<Complex<BlockReal>>& elements) {
-        detail::store_hamiltonian(elements, row, column, products_, diagonal_);
-        if (row == 0 && !energies_.empty()) detail::add_energies(energies_, column, products_);
+        detail::store_hamiltonian(elements, starts_[row], starts_[column], products_, diagonal_);
+        if (row == 0 && !energies_.empty()) {
+            detail::add_energies(energies_, starts_[column], static_cast<int>(elements.extent(1)),
+                                 products_);
+        }
     }
 
-    /// Finds the lowest eigenvectors, as many as a block has vectors, in the space of the
-    /// first `blocks` blocks. The first block must be linearly independent. `highest_energy` is
-    /// an energy in hartree above every eigenvalue of H.
+    /// Finds the lowest eigenvectors, one per band, in the space of all blocks. The first block
+    /// must be linearly independent. `highest_energy` is an energy in hartree above every
+    /// eigenvalue of H.
     ///
     /// The eigenvalues are slightly too high where corrections contribute (see unpack_scaled).
     /// That vanishes as the corrections do.
-    void solve(LinearAlgebra& linear_algebra, int blocks, double highest_energy) {
-        const int size = blocks * bands_;
+    void solve(LinearAlgebra& linear_algebra, double highest_energy) {
+        const int size = starts_.back();
         const Matrices gram = resized(work_[0], size);
         const Matrices hamiltonian = resized(work_[1], size);
         const VectorBatch<Real> scale = resized(scales_, size);
@@ -238,24 +270,26 @@ public:
     }
 
     /// The eigenvalues that solve() found, in ascending order, indexed (number, k-point).
-    /// The first ones, as many as a block has vectors, belong to the eigenvectors.
+    /// The first ones, one per band, belong to the eigenvectors.
     [[nodiscard]] const VectorBatch<Real>& eigenvalues() const { return eigenvalues_of_all_; }
 
-    /// part(i, j) = the coefficient of vector i of block `block` in eigenvector j.
+    /// part(i, slot) = the coefficient of vector i of block `block` in the eigenvector that belongs
+    /// to the selected band in this slot.
     template <RealScalar BlockReal>
-    void coefficients_of(int block, const DenseMatrixBatch<Complex<BlockReal>>& part) const {
-        detail::take_rows(eigenvectors_, block * bands_, part);
+    void coefficients_of(int block, const SelectedBands& selected,
+                         const DenseMatrixBatch<Complex<BlockReal>>& part) const {
+        detail::take_rows(eigenvectors_, starts_[block], selected, part);
     }
 
-    /// What the vectors of block `block` contribute to H psi - psi e for eigenvector j, besides
-    /// H times them: their coefficients times -e, or times e_0 - e for a first block of
+    /// What the vectors of block `block` contribute to H psi - psi e for these eigenvectors,
+    /// besides H times them: their coefficients times -e, or times e_0 - e for a first block of
     /// eigenvectors.
     template <RealScalar BlockReal>
-    void minus_energy_times_coefficients(int block,
+    void minus_energy_times_coefficients(int block, const SelectedBands& selected,
                                          const DenseMatrixBatch<Complex<BlockReal>>& part) const {
-        detail::take_rows_times_energies(eigenvectors_, block * bands_,
+        detail::take_rows_times_energies(eigenvectors_, starts_[block],
                                          block == 0 ? energies_ : VectorBatch<Real>{},
-                                         eigenvalues_of_all_, part);
+                                         eigenvalues_of_all_, selected, part);
     }
 
 private:
@@ -274,6 +308,8 @@ private:
 
     int bands_;
     Real rounding_;
+    /// Where the vectors of each block start, and where the next block would.
+    std::vector<int> starts_;
     Matrices products_;
     VectorBatch<Real> diagonal_;
     std::array<Matrices, 2> work_;
