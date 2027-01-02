@@ -2,6 +2,7 @@
 #include "amped/eigensolver/davidson_solver.hpp"
 
 #include "amped/device/allocation_counter.hpp"
+#include "amped/eigensolver/single_precision_solver.hpp"
 #include "amped/eigensolver/testing.hpp"
 
 #include <catch2/catch_template_test_macros.hpp>
@@ -10,6 +11,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 
@@ -93,6 +95,31 @@ TEMPLATE_TEST_CASE("Davidson iterations do not depend on the zero of energy", "[
         CAPTURE(shift);
         REQUIRE(largest_error(eigenvalues, reference) < (std::same_as<Real, float> ? 5e-3 : 1e-8));
     }
+}
+
+TEST_CASE("corrections in single precision do not limit the bands", "[eigensolver][precision]") {
+    // At a high cutoff, corrections that are only rounding have large products with H.
+    const System system(GENERATE(10.0, 40.0));
+    const DavidsonOptions options;
+    auto setup = setup_for<double>(system);
+    WorkspaceShape shape = testing::shape_for(system, band_count, 4);
+    shape.coefficient_blocks = davidson_scratch_blocks_mixed(options);
+    Workspace<double> workspace(shape);
+    const Hamiltonian<double> hamiltonian(system.basis, system.projectors, setup.potential,
+                                          workspace, setup.linear_algebra);
+    SinglePrecisionSolver single(system.basis, system.projectors, setup.potential, workspace,
+                                 setup.linear_algebra, BandSolverOptions{}, band_count);
+    DavidsonSolver<double> solver(hamiltonian, workspace, setup.linear_algebra, band_count);
+    solver.correct_with(std::bind_front(&SinglePrecisionSolver::correct, &single));
+
+    solver.prepare(setup.psi, setup.eigenvalues);
+    double residual = 0;
+    for (int i = 0; i < 30; ++i) residual = solver.iterate(setup.psi, setup.eigenvalues);
+    CAPTURE(residual);
+    REQUIRE(residual < 1e-9);
+    REQUIRE(testing::deviation_from_orthonormal(setup.linear_algebra, setup.psi) < 1e-11);
+    const auto reference = testing::dense_eigenvalues(system, setup.potential);
+    REQUIRE(largest_error(setup.eigenvalues, reference) < 1e-10);
 }
 
 TEST_CASE("the gain of a Davidson iteration does not depend on the cutoff", "[eigensolver]") {

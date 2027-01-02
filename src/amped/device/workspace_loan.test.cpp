@@ -85,4 +85,15 @@ TEST_CASE("scratch in use cannot be lent, and none is lost in the attempt", "[de
     REQUIRE_NOTHROW(WorkspaceLoan(lender, borrower));
 }
 
+TEST_CASE("the lender can keep blocks that are in use", "[device][workspace]") {
+    Workspace<double> lender(small_shape());
+    Workspace<float> borrower;
+    const int blocks = lender.coefficient_blocks.size();
+    const auto kept = lender.coefficient_blocks.borrow();
+    REQUIRE_THROWS_AS(WorkspaceLoan(lender, borrower), std::runtime_error);
+    const WorkspaceLoan loan(lender, borrower, 1);
+    REQUIRE(borrower.coefficient_blocks.size() == 2 * (blocks - 1));
+    REQUIRE_THROWS_AS(lender.coefficient_blocks.borrow(), std::runtime_error);
+}
+
 }  // namespace amped::workspace_loan_test

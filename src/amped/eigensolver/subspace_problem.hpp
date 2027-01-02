@@ -11,6 +11,13 @@
 // products with whole blocks. Their norms may differ by many orders of magnitude: every
 // vector is scaled to norm one in the small matrices.
 //
+// The blocks may be in a lower precision than the small matrices. If the first block holds
+// orthonormal eigenvectors within its own space, with energies e_0, this costs no accuracy: the
+// problem can then take the products of the corrections W with the residuals R = H V_0 - V_0 e_0
+// in place of H V_0. What couples W to the bands is
+//     V_0^H (H - e) W = R^H W + (e_0 - e) V_0^H W,
+// which vanishes along with R, and so does the rounding error in it.
+//
 // G and A share one array. Both are Hermitian, so the upper triangle holds G and the lower
 // one A, with the diagonal of A apart. All matrices exist once per k-point.
 #pragma once
@@ -27,31 +34,57 @@ namespace amped {
 namespace detail {
 
 /// Puts `overlaps`, the products of block `row` with block `column`, into G.
-template <RealScalar Real>
-void store_overlaps(const DenseMatrixBatch<Complex<Real>>& overlaps, int row, int column,
+template <RealScalar BlockReal, RealScalar Real>
+void store_overlaps(const DenseMatrixBatch<Complex<BlockReal>>& overlaps, int row, int column,
                     const DenseMatrixBatch<Complex<Real>>& products) {
     const int n = static_cast<int>(overlaps.extent(0));
     for_each(
         "store_overlaps", extents(n, n, overlaps.extent(2)), AMPED_KERNEL(int i, int j, int k) {
             if (row < column || i <= j) {
-                products(row * n + i, column * n + j, k) = overlaps(i, j, k);
+                products(row * n + i, column * n + j, k) = Complex<Real>(overlaps(i, j, k));
             }
         });
 }
 
 /// Puts `elements`, those of H between block `row` and block `column`, into A.
-template <RealScalar Real>
-void store_hamiltonian(const DenseMatrixBatch<Complex<Real>>& elements, int row, int column,
+template <RealScalar BlockReal, RealScalar Real>
+void store_hamiltonian(const DenseMatrixBatch<Complex<BlockReal>>& elements, int row, int column,
                        const DenseMatrixBatch<Complex<Real>>& products,
                        const VectorBatch<Real>& diagonal) {
     const int n = static_cast<int>(elements.extent(0));
     for_each(
         "store_hamiltonian", extents(n, n, elements.extent(2)), AMPED_KERNEL(int i, int j, int k) {
             if (row < column || i < j) {
-                products(column * n + j, row * n + i, k) = Kokkos::conj(elements(i, j, k));
+                products(column * n + j, row * n + i, k) =
+                    Kokkos::conj(Complex<Real>(elements(i, j, k)));
             } else if (i == j) {
                 diagonal(row * n + i, k) = elements(i, i, k).real();
             }
+        });
+}
+
+/// G = 1 and A = diag(energies) for the first block.
+template <RealScalar Real>
+void store_eigenvectors(const VectorBatch<Real>& energies,
+                        const DenseMatrixBatch<Complex<Real>>& products,
+                        const VectorBatch<Real>& diagonal) {
+    const int n = static_cast<int>(energies.extent(0));
+    for_each(
+        "store_eigenvectors", extents(n, n, energies.extent(1)), AMPED_KERNEL(int i, int j, int k) {
+            products(i, j, k) = Complex<Real>(i == j ? 1 : 0);
+            if (i == j) diagonal(i, k) = energies(i, k);
+        });
+}
+
+/// A += energies * G between the first block and block `column`.
+template <RealScalar Real>
+void add_energies(const VectorBatch<Real>& energies, int column,
+                  const DenseMatrixBatch<Complex<Real>>& products) {
+    const int n = static_cast<int>(energies.extent(0));
+    for_each(
+        "add_energies", extents(n, n, energies.extent(1)), AMPED_KERNEL(int i, int j, int k) {
+            products(column * n + j, i, k) +=
+                energies(i, k) * Kokkos::conj(products(i, column * n + j, k));
         });
 }
 
@@ -66,17 +99,18 @@ void find_scales(const DenseMatrixBatch<Complex<Real>>& products, const VectorBa
 }
 
 /// Unpacks G and A of the scaled vectors, as far as the size of `gram` goes. Of G only the
-/// upper triangle is written. `highest_energy` is an energy above every eigenvalue of H.
+/// upper triangle is written. `highest_energy` is an energy above every eigenvalue of H, and
+/// `rounding` the machine epsilon of the precision the vectors are in.
 template <RealScalar Real>
 void unpack_scaled(const DenseMatrixBatch<Complex<Real>>& products,
                    const VectorBatch<Real>& diagonal, const VectorBatch<Real>& scale, int bands,
-                   Real highest_energy, const DenseMatrixBatch<Complex<Real>>& gram,
+                   Real highest_energy, Real rounding, const DenseMatrixBatch<Complex<Real>>& gram,
                    const DenseMatrixBatch<Complex<Real>>& hamiltonian) {
     // Corrections can be linearly dependent up to rounding. The factorization then still
     // succeeds if their norms are taken to be larger by more than the rounding error. What is
     // added to the norm gets the highest energy there is: a combination of vectors that cancels
     // consists of nothing else, and must not turn up among the lowest eigenvectors.
-    const Real slack = 1000 * std::numeric_limits<Real>::epsilon();
+    const Real slack = 1000 * rounding;
     for_each(
         "unpack_scaled", extents(gram.extent(0), gram.extent(1), gram.extent(2)),
         AMPED_KERNEL(int i, int j, int k) {
@@ -104,16 +138,31 @@ void scale_rows(const DenseMatrixBatch<Complex<Real>>& rows, const VectorBatch<R
         AMPED_KERNEL(int i, int j, int k) { rows(i, j, k) *= scale(i, k); });
 }
 
-/// part(i, j) = eigenvectors(first + i, j), times -eigenvalues(j) if there are any.
-template <RealScalar Real>
+/// part(i, j) = eigenvectors(first + i, j)
+template <RealScalar Real, RealScalar BlockReal>
 void take_rows(const DenseMatrixBatch<Complex<Real>>& eigenvectors, int first,
-               const VectorBatch<Real>& eigenvalues, const DenseMatrixBatch<Complex<Real>>& part) {
-    const bool times_eigenvalues = !eigenvalues.empty();
+               const DenseMatrixBatch<Complex<BlockReal>>& part) {
     for_each(
         "take_rows", extents(part.extent(0), part.extent(1), part.extent(2)),
         AMPED_KERNEL(int i, int j, int k) {
-            part(i, j, k) = eigenvectors(first + i, j, k);
-            if (times_eigenvalues) part(i, j, k) *= -eigenvalues(j, k);
+            part(i, j, k) = Complex<BlockReal>(eigenvectors(first + i, j, k));
+        });
+}
+
+/// part(i, j) = eigenvectors(first + i, j) * (energies(i) - eigenvalues(j)), with energies of
+/// zero if the array is empty.
+template <RealScalar Real, RealScalar BlockReal>
+void take_rows_times_energies(const DenseMatrixBatch<Complex<Real>>& eigenvectors, int first,
+                              const VectorBatch<Real>& energies,
+                              const VectorBatch<Real>& eigenvalues,
+                              const DenseMatrixBatch<Complex<BlockReal>>& part) {
+    const bool without_energies = energies.empty();
+    for_each(
+        "take_rows_times_energies", extents(part.extent(0), part.extent(1), part.extent(2)),
+        AMPED_KERNEL(int i, int j, int k) {
+            const Real energy = without_energies ? Real(0) : energies(i, k);
+            part(i, j, k) =
+                Complex<BlockReal>((energy - eigenvalues(j, k)) * eigenvectors(first + i, j, k));
         });
 }
 
@@ -126,8 +175,11 @@ public:
     using Matrices = DenseMatrixBatch<S>;
 
     /// Room for up to `blocks` blocks of `bands` vectors at each of `kpoints` k-points.
-    SubspaceProblem(int kpoints, int bands, int blocks)
+    /// `rounding` is the machine epsilon of the lowest precision that any block is in.
+    SubspaceProblem(int kpoints, int bands, int blocks,
+                    double rounding = std::numeric_limits<Real>::epsilon())
         : bands_(bands),
+          rounding_(static_cast<Real>(rounding)),
           products_(room("products"), blocks * bands, blocks * bands, kpoints),
           diagonal_(room("diagonal"), blocks * bands, kpoints),
           work_{Matrices(room("work0"), blocks * bands, blocks * bands, kpoints),
@@ -136,13 +188,26 @@ public:
           scales_(room("scales"), blocks * bands, kpoints),
           eigenvalues_(room("eigenvalues"), blocks * bands, kpoints) {}
 
-    /// Takes the overlaps of the vectors of block `row` with those of block `column`, and the
-    /// elements of H between them. Needed once for every row <= column.
-    void set_overlaps(int row, int column, const Matrices& overlaps) {
+    /// Says that the first block holds orthonormal eigenvectors within the space they span, with
+    /// these energies. From now on R = H V_0 - V_0 e_0 stands for H times the first block,
+    /// in what set_hamiltonian() takes and minus_energy_times_coefficients() gives.
+    void start_from_eigenvectors(const VectorBatch<Real>& energies) {
+        energies_ = energies;
+        detail::store_eigenvectors(energies, products_, diagonal_);
+    }
+
+    /// Takes the overlaps of the vectors of block `row` with those of block `column`, and then
+    /// the elements of H between them. Needed once for every row <= column, except within a
+    /// first block of eigenvectors.
+    template <RealScalar BlockReal>
+    void set_overlaps(int row, int column, const DenseMatrixBatch<Complex<BlockReal>>& overlaps) {
         detail::store_overlaps(overlaps, row, column, products_);
     }
-    void set_hamiltonian(int row, int column, const Matrices& elements) {
+    template <RealScalar BlockReal>
+    void set_hamiltonian(int row, int column,
+                         const DenseMatrixBatch<Complex<BlockReal>>& elements) {
         detail::store_hamiltonian(elements, row, column, products_, diagonal_);
+        if (row == 0 && !energies_.empty()) detail::add_energies(energies_, column, products_);
     }
 
     /// Finds the lowest eigenvectors, as many as a block has vectors, in the space of the
@@ -160,7 +225,7 @@ public:
 
         detail::find_scales(products_, scale);
         detail::unpack_scaled(products_, diagonal_, scale, bands_,
-                              static_cast<Real>(highest_energy), gram, hamiltonian);
+                              static_cast<Real>(highest_energy), rounding_, gram, hamiltonian);
         linear_algebra.cholesky_each<S>(gram);
         const Matrices& inverse = gram;  // X = R^{-1} takes the place of G
         for (int k = 0; k < static_cast<int>(gram.extent(2)); ++k) {
@@ -182,13 +247,20 @@ public:
     [[nodiscard]] const VectorBatch<Real>& eigenvalues() const { return eigenvalues_of_all_; }
 
     /// part(i, j) = the coefficient of vector i of block `block` in eigenvector j.
-    void coefficients_of(int block, const Matrices& part) const {
-        detail::take_rows<Real>(eigenvectors_, block * bands_, {}, part);
+    template <RealScalar BlockReal>
+    void coefficients_of(int block, const DenseMatrixBatch<Complex<BlockReal>>& part) const {
+        detail::take_rows(eigenvectors_, block * bands_, part);
     }
 
-    /// The same times minus the eigenvalue of eigenvector j.
-    void coefficients_times_minus_eigenvalues(int block, const Matrices& part) const {
-        detail::take_rows<Real>(eigenvectors_, block * bands_, eigenvalues_of_all_, part);
+    /// What the vectors of block `block` contribute to H psi - psi e for eigenvector j, besides
+    /// H times them: their coefficients times -e, or times e_0 - e for a first block of
+    /// eigenvectors.
+    template <RealScalar BlockReal>
+    void minus_energy_times_coefficients(int block,
+                                         const DenseMatrixBatch<Complex<BlockReal>>& part) const {
+        detail::take_rows_times_energies(eigenvectors_, block * bands_,
+                                         block == 0 ? energies_ : VectorBatch<Real>{},
+                                         eigenvalues_of_all_, part);
     }
 
 private:
@@ -206,11 +278,14 @@ private:
     }
 
     int bands_;
+    Real rounding_;
     Matrices products_;
     VectorBatch<Real> diagonal_;
     std::array<Matrices, 3> work_;
     VectorBatch<Real> scales_;
     VectorBatch<Real> eigenvalues_;
+    /// Those of a first block of eigenvectors. Empty without.
+    VectorBatch<Real> energies_;
 
     // Parts of the arrays above, as the last solve() left them.
     Matrices eigenvectors_;

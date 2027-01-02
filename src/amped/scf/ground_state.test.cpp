@@ -8,6 +8,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -113,10 +114,10 @@ struct Diamond {
         : symmetric(use_symmetry), shift(shift_of_atom) {}
 };
 
-template <typename ModelType>
-WorkspaceShape workspace_shape(const ModelType& model, const BandSolverOptions& solver = {}) {
+template <typename Real = double, typename ModelType>
+WorkspaceShape workspace_shape(const ModelType& model, const ScfOptions& options = {}) {
     WorkspaceShape result;
-    result.coefficient_blocks = scratch_blocks_for(solver);
+    result.coefficient_blocks = scratch_blocks_for<Real>(options);
     result.kpoints = model.kpoints.count();
     result.bands = model.band_count;
     result.coefficients = model.basis.size();
@@ -164,6 +165,15 @@ double deviation_from_orthonormal(const CoefficientBlock<Complex<Real>>& psi) {
     return largest;
 }
 
+constexpr BandSolverMethod chebyshev = BandSolverMethod::chebyshev;
+constexpr BandSolverMethod davidson = BandSolverMethod::davidson;
+
+ScfOptions with_solver(BandSolverMethod method) {
+    ScfOptions options;
+    options.solver.method = method;
+    return options;
+}
+
 ScfOptions all_double() {
     ScfOptions options;
     options.first_precision = SolverPrecision::double_precision;
@@ -172,7 +182,7 @@ ScfOptions all_double() {
 
 template <typename Real, typename ModelType>
 Result ground_state(const ModelType& model, const ScfOptions& options = {}) {
-    Workspace<Real> workspace(workspace_shape(model, options.solver));
+    Workspace<Real> workspace(workspace_shape<Real>(model, options));
     LinearAlgebra linear_algebra(linear_algebra_shape(model, options.solver));
     GroundState<Real> state(model.system, workspace, linear_algebra, options);
 
@@ -222,7 +232,7 @@ TEST_CASE("the converged energy does not depend on the path taken", "[scf]") {
     // A different filter and more solver passes change every intermediate
     // step, but not the self-consistent state.
     const Model model;
-    ScfOptions other;
+    ScfOptions other = with_solver(chebyshev);
     other.solver.chebyshev.degree = 7;
     other.solver_passes = 2;
     other.first_solver_passes = 2;
@@ -235,34 +245,6 @@ TEST_CASE("the converged energy does not depend on the path taken", "[scf]") {
     for (int band = 0; band < 4; ++band) {
         REQUIRE(result.lowest_eigenvalues[band] ==
                 Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
-    }
-}
-
-TEST_CASE("the Davidson solver gives the ground state of the Chebyshev solver", "[scf]") {
-    const Model model;
-    const Result reference = ground_state<double>(model, all_double());
-    for (const SolverPrecision first :
-         {SolverPrecision::double_precision, SolverPrecision::single_precision,
-          SolverPrecision::single_precision_filter}) {
-        ScfOptions options;
-        options.solver.method = BandSolverMethod::davidson;
-        options.first_precision = first;
-        const Result result = ground_state<double>(model, options);
-
-        CAPTURE(result.last.number, reference.last.number);
-        REQUIRE(result.last.converged);
-        REQUIRE((result.precisions.front() == SolverPrecision::single_precision) ==
-                (first == SolverPrecision::single_precision));
-        REQUIRE(result.precisions.back() == SolverPrecision::double_precision);
-        // There is no filter that could work in another precision than the rest.
-        REQUIRE(result.iterations_in(SolverPrecision::single_precision_filter) == 0);
-        REQUIRE(result.last.energies.total() ==
-                Approx(reference.last.energies.total()).epsilon(1e-10));
-        REQUIRE(result.deviation_from_orthonormal < 1e-12);
-        for (int band = 0; band < 4; ++band) {
-            REQUIRE(result.lowest_eigenvalues[band] ==
-                    Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
-        }
     }
 }
 
@@ -335,50 +317,51 @@ TEST_CASE("single precision bands give the energy of double to single accuracy",
             Approx(in_double.last.energies.total()).epsilon(1e-5));
 }
 
-TEST_CASE("mixed precision gives the ground state of double precision", "[scf][precision]") {
+TEST_CASE("every solver and precision gives the same ground state", "[scf][precision]") {
     const Model model;
     const Result reference = ground_state<double>(model, all_double());
     REQUIRE(reference.iterations_in(SolverPrecision::double_precision) == reference.last.number);
 
-    for (const SolverPrecision first :
-         {SolverPrecision::single_precision, SolverPrecision::single_precision_filter}) {
-        ScfOptions options;
-        options.first_precision = first;
-        const Result result = ground_state<double>(model, options);
-        CAPTURE(result.last.number, reference.last.number);
-        REQUIRE(result.last.converged);
-        REQUIRE(result.precisions.front() == first);
-        REQUIRE(result.precisions.back() != SolverPrecision::single_precision);
-        REQUIRE(result.last.energies.total() ==
-                Approx(reference.last.energies.total()).epsilon(1e-10));
-        REQUIRE(result.electrons_in_density == Approx(8.0).epsilon(1e-10));
-        REQUIRE(result.deviation_from_orthonormal < 1e-12);
-        for (int band = 0; band < 4; ++band) {
-            REQUIRE(result.lowest_eigenvalues[band] ==
-                    Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
-        }
+    ScfOptions options = with_solver(GENERATE(chebyshev, davidson));
+    options.first_precision =
+        GENERATE(SolverPrecision::single_precision, SolverPrecision::mixed_precision,
+                 SolverPrecision::double_precision);
+    const Result result = ground_state<double>(model, options);
+    CAPTURE(options.solver.method, options.first_precision, result.last.number,
+            reference.last.number);
+    REQUIRE(result.last.converged);
+    REQUIRE(result.precisions.front() == options.first_precision);
+    REQUIRE(result.precisions.back() != SolverPrecision::single_precision);
+    REQUIRE(result.last.energies.total() == Approx(reference.last.energies.total()).epsilon(1e-10));
+    REQUIRE(result.electrons_in_density == Approx(8.0).epsilon(1e-10));
+    REQUIRE(result.deviation_from_orthonormal < 1e-12);
+    for (int band = 0; band < 4; ++band) {
+        REQUIRE(result.lowest_eigenvalues[band] ==
+                Approx(reference.lowest_eigenvalues[band]).margin(1e-6));
     }
 }
 
-TEST_CASE("mixed precision reaches what only double precision can", "[scf][precision]") {
+TEST_CASE("mixed precision converges as far as double", "[scf][precision]") {
     const Model model;
-    ScfOptions options;
+    ScfOptions options = with_solver(GENERATE(chebyshev, davidson));
     options.density_tolerance = 1e-11;
     const Result result = ground_state<double>(model, options);
-    CAPTURE(result.last.number, result.last.density_change);
+    CAPTURE(options.solver.method, result.last.number, result.last.density_change);
     REQUIRE(result.last.converged);
-    // The precision only ever goes up, through all three steps.
+    // The precision only ever goes up.
     REQUIRE(std::ranges::is_sorted(result.precisions));
     REQUIRE(result.iterations_in(SolverPrecision::single_precision) > 2);
-    REQUIRE(result.iterations_in(SolverPrecision::single_precision_filter) > 0);
-    REQUIRE(result.iterations_in(SolverPrecision::double_precision) > 0);
+    REQUIRE(result.iterations_in(SolverPrecision::mixed_precision) > 0);
+    // Corrections in single precision lose nothing, a filter does.
+    const bool needs_double = options.solver.method == chebyshev;
+    REQUIRE((result.iterations_in(SolverPrecision::double_precision) > 0) == needs_double);
 }
 
 TEST_CASE("a filter that would be too strong is weakened", "[scf][precision]") {
     // With degree 60 as it is, the filtered bands cannot be orthonormalized in any precision.
     const Model model;
     const double reference = ground_state<double>(model).last.energies.total();
-    ScfOptions options;
+    ScfOptions options = with_solver(chebyshev);
     options.solver.chebyshev.degree = 60;
     for (const SolverPrecision first :
          {SolverPrecision::single_precision, SolverPrecision::double_precision}) {
@@ -395,7 +378,7 @@ TEST_CASE("a loose tolerance is still confirmed in double precision", "[scf][pre
     options.density_tolerance = 1e-2;
     const Result result = ground_state<double>(model, options);
     REQUIRE(result.last.converged);
-    REQUIRE(result.iterations_in(SolverPrecision::single_precision_filter) == 1);
+    REQUIRE(result.iterations_in(SolverPrecision::mixed_precision) == 1);
     // Rounding would let single precision go on for much longer.
     REQUIRE(result.last.number < 12);
 }
@@ -514,28 +497,21 @@ TEST_CASE("bands that do not match the basis are refused", "[scf]") {
 }
 
 TEMPLATE_TEST_CASE("iterations do not allocate or copy", "[scf]", float, double) {
-    // Enough of them to go through every precision.
+    // Enough of them to go through every precision, and on long after the bands have converged.
     const Model model;
-    ScfOptions options;
+    ScfOptions options = with_solver(GENERATE(chebyshev, davidson));
     options.max_iterations = 40;
     options.density_tolerance = 0;
     const Result result = ground_state<TestType>(model, options);
 
     REQUIRE(result.last.number == 40);
     REQUIRE_FALSE(result.last.converged);
-    REQUIRE(result.last.precision ==
-            (std::same_as<TestType, float> ? SolverPrecision::single_precision
-                                           : SolverPrecision::double_precision));
-    REQUIRE(result.allocations_after_second_iteration == 0);
-}
-
-TEST_CASE("iterations with the Davidson solver do not allocate or copy", "[scf]") {
-    const Model model;
-    ScfOptions options;
-    options.solver.method = BandSolverMethod::davidson;
-    const Result result = ground_state<double>(model, options);
-    REQUIRE(result.iterations_in(SolverPrecision::single_precision) > 2);
-    REQUIRE(result.iterations_in(SolverPrecision::double_precision) > 0);
+    SolverPrecision last = SolverPrecision::single_precision;
+    if (std::same_as<TestType, double>) {
+        last = options.solver.method == chebyshev ? SolverPrecision::double_precision
+                                                  : SolverPrecision::mixed_precision;
+    }
+    REQUIRE(result.last.precision == last);
     REQUIRE(result.allocations_after_second_iteration == 0);
 }
 

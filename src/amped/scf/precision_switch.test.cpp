@@ -13,7 +13,7 @@ constexpr double at_rounding = 2e-6;
 constexpr double above_rounding = 1e-5;
 
 constexpr SolverPrecision in_single = SolverPrecision::single_precision;
-constexpr SolverPrecision filter_in_single = SolverPrecision::single_precision_filter;
+constexpr SolverPrecision filter_in_single = SolverPrecision::mixed_precision;
 constexpr SolverPrecision in_double = SolverPrecision::double_precision;
 
 /// A switch for a loop that ends at a density change of 1e-9.
@@ -95,12 +95,6 @@ TEST_CASE("the stall of one precision does not count in the next", "[scf][precis
     for (int i = 0; i < 3; ++i) precision.update(1e-6, above_rounding, largest_eigenvalue);
     REQUIRE(precision.current() == filter_in_single);
     precision.update(1e-6, above_rounding, largest_eigenvalue);
-    REQUIRE(precision.current() == in_double);
-}
-
-TEST_CASE("without a filter bands go directly to double", "[scf][precision]") {
-    PrecisionSwitch precision(in_single, in_double, 1e-7, false);
-    precision.update(1e-3, at_rounding, largest_eigenvalue);
     REQUIRE(precision.current() == in_double);
 }
 

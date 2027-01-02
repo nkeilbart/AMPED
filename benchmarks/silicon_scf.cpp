@@ -6,8 +6,8 @@
 //
 // Three runs: bands in double precision with the first iterations in single (the default),
 // all in double, and all in single. Name some of them, "mixed", "double" or "single", to do
-// only these: the memory that nvidia-smi shows is then that of one run. With "davidson" as an
-// argument the bands are solved for by the Davidson solver instead of the Chebyshev solver.
+// only these: the memory that nvidia-smi shows is then that of one run. With "chebyshev" as an
+// argument the bands are solved for by the Chebyshev solver instead of the Davidson solver.
 //
 // Printed: every iteration, then the parts of the total energy in rydberg as
 // Quantum ESPRESSO prints them, and some eigenvalues in electronvolt.
@@ -37,8 +37,8 @@ const char* name_of(SolverPrecision precision) {
     switch (precision) {
         case SolverPrecision::single_precision:
             return "single";
-        case SolverPrecision::single_precision_filter:
-            return "filter in single";
+        case SolverPrecision::mixed_precision:
+            return "mixed";
         case SolverPrecision::double_precision:
             return "double";
     }
@@ -54,7 +54,7 @@ void run(const Silicon& silicon, const DensityGrid& density_grid, const char* na
     shape.grid = silicon.basis.grid();
     shape.fft_bands = fft_bands;
     shape.projectors = silicon.projectors.count();
-    shape.coefficient_blocks = scratch_blocks_for(options.solver);
+    shape.coefficient_blocks = scratch_blocks_for<Real>(options);
     Workspace<Real> workspace(shape);
     LinearAlgebra linear_algebra(
         LinearAlgebraShape{.max_dimension = matrix_dimension_for(options.solver, band_count),
@@ -120,7 +120,7 @@ int main(int argc, char* argv[]) {
         silicon.species[0].functional.c_str());
     std::vector<std::string> names(argv + 1, argv + argc);
     ScfOptions options;
-    if (std::erase(names, "davidson") > 0) options.solver.method = BandSolverMethod::davidson;
+    if (std::erase(names, "chebyshev") > 0) options.solver.method = BandSolverMethod::chebyshev;
     const auto wanted = [&](const char* name) {
         return names.empty() || std::ranges::find(names, name) != names.end();
     };

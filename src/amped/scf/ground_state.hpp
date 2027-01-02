@@ -68,7 +68,8 @@ struct ScfOptions {
     int solver_passes = 1;
 
     /// The eigensolver. The workspace and the linear algebra must have been built for what it
-    /// needs: see scratch_blocks_for and matrix_dimension_for.
+    /// needs: see scratch_blocks_for and matrix_dimension_for. Davidson
+    /// iterations are the default: they converge at any cutoff.
     BandSolverOptions solver;
     MixingOptions mixing;
 
@@ -110,6 +111,15 @@ struct PhysicalSystem {
     /// calculation.
     const DensitySymmetrizer* symmetrizer = nullptr;
 };
+
+/// How many scratch blocks of the size of all bands GroundState<Real> borrows at once: what
+/// WorkspaceShape::coefficient_blocks has to be.
+template <RealScalar Real>
+constexpr int scratch_blocks_for(const ScfOptions& options) {
+    const bool mixed_precision =
+        std::same_as<Real, double> && options.first_precision != SolverPrecision::double_precision;
+    return scratch_blocks_for(options.solver, mixed_precision);
+}
 
 namespace detail {
 
@@ -177,6 +187,10 @@ public:
             if (options.first_precision != SolverPrecision::double_precision) {
                 single_.emplace(system.basis, system.projectors, potential_, workspace,
                                 linear_algebra, options.solver, detail::bands_in(workspace));
+                if (auto* const davidson = solver_as<DavidsonSolver<double>>()) {
+                    davidson->correct_with(
+                        std::bind_front(&SinglePrecisionSolver::correct, &*single_));
+                }
             }
         }
     }
@@ -209,11 +223,9 @@ public:
             solver_->prepare(psi, eigenvalues);
         }
         const BandProblem<Real> bands{hamiltonian_, *solver_, workspace_, psi, eigenvalues};
-        if (single_ && precision.current() == SolverPrecision::single_precision_filter) {
-            filter_with(filter_of(*single_));
-            iterate_on(bands, precision, latest, observer);
+        if (single_ && precision.current() == SolverPrecision::mixed_precision) {
+            iterate_in_mixed(*single_, bands, precision, latest, observer);
         }
-        filter_with({});
         iterate_on(bands, precision, latest, observer);
         return latest;
     }
@@ -255,12 +267,12 @@ private:
             const SolverPrecision only = SolverPrecision::single_precision;
             return {only, only, density_tolerance()};
         }
-        const bool has_filter = options_.solver.method == BandSolverMethod::chebyshev;
-        SolverPrecision first = options_.first_precision;
-        if (!has_filter && first == SolverPrecision::single_precision_filter) {
-            first = SolverPrecision::double_precision;
-        }
-        return {first, SolverPrecision::double_precision, density_tolerance(), has_filter};
+        // The corrections of the Davidson solver can stay in single precision to the end. The
+        // filter limits the residual that can be reached.
+        const bool stays_mixed = single_ && options_.solver.method == BandSolverMethod::davidson;
+        return {options_.first_precision,
+                stays_mixed ? SolverPrecision::mixed_precision : SolverPrecision::double_precision,
+                density_tolerance()};
     }
 
     /// The first iterations, from random bands, with everything about the bands in single
@@ -287,17 +299,25 @@ private:
         if (latest.number == options_.max_iterations) solver_->prepare(psi, eigenvalues);
     }
 
-    /// The Chebyshev filter in single precision, for bands in double.
-    static typename ChebyshevSolver<Real>::Filter filter_of(SinglePrecisionSolver& single) {
-        return [&single](const FilterInterval& interval, int degree, const Block& psi) {
-            if constexpr (std::same_as<Real, double>) single.filter(interval, degree, psi);
-        };
+    /// Iterations with the bands in double precision, in which `single` does what the solver can
+    /// leave to it.
+    void iterate_in_mixed(SinglePrecisionSolver& single, const BandProblem<Real>& bands,
+                          PrecisionSwitch& precision, ScfIteration& latest,
+                          const Observer& observer) {
+        if constexpr (std::same_as<Real, double>) {
+            auto* const chebyshev = solver_as<ChebyshevSolver<double>>();
+            if (chebyshev != nullptr) {
+                chebyshev->filter_with(std::bind_front(&SinglePrecisionSolver::filter, &single));
+            }
+            iterate_on(bands, precision, latest, observer);
+            if (chebyshev != nullptr) chebyshev->filter_with({});
+        }
     }
 
-    /// Replaces the filter of the Chebyshev solver, or puts its own back if `filter` is empty.
-    void filter_with(typename ChebyshevSolver<Real>::Filter filter) {
-        auto* const chebyshev = dynamic_cast<ChebyshevSolver<Real>*>(solver_.get());
-        if (chebyshev != nullptr) chebyshev->filter_with(std::move(filter));
+    /// The solver of the bands in double precision as the type it is, or nullptr.
+    template <typename Solver>
+    [[nodiscard]] Solver* solver_as() const {
+        return dynamic_cast<Solver*>(solver_.get());
     }
 
     /// Iterates until the loop has converged, has run out of iterations or needs another

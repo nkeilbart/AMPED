@@ -106,7 +106,7 @@ TEMPLATE_TEST_CASE("vectors that span everything give the eigenvectors of H", "[
     for (int block = 0; block < blocks; ++block) {
         problem.coefficients_of(block, part);
         linear_algebra.rotate_add_each<S>(space[block], part, found);
-        problem.coefficients_times_minus_eigenvalues(block, part);
+        problem.minus_energy_times_coefficients(block, part);
         linear_algebra.rotate_add_each<S>(space[block], part, minus_scaled);
     }
     const auto vectors = host_copy(found);
