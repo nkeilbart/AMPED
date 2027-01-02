@@ -24,10 +24,10 @@ Code: [`scf/ground_state.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/
 Single precision is several times faster than double on many GPUs, and the bands of the first
 iterations need not be accurate. The loop therefore climbs three steps:
 
-| `SolverPrecision` | Bands | Filter |
+| `SolverPrecision` | Bands | Corrections or filter |
 |---|---|---|
 | `single_precision` | single | single |
-| `single_precision_filter` | double | single |
+| `mixed_precision` | double | single |
 | `double_precision` | double | double |
 
 The density, the potential, the energies and the mixing are in double precision throughout, so
@@ -40,7 +40,9 @@ largest eigenvalue. The residual of the occupied bands, $\lVert H\psi_n-\varepsi
 levels off there. The bands change to double precision once it is less than
 $2\epsilon\,\lambda_\text{top}$, or has fallen by less than a fifth in three iterations.
 
-**From the second to the third.** The filter only has to turn the bands toward the lowest
+**From the second to the third.** With the Davidson solver there is no third step: corrections in
+single precision [do not limit the bands](eigensolver.md#corrections-in-single-precision). The
+Chebyshev filter does limit them. It only has to turn the bands toward the lowest
 eigenvectors. The eigenvectors themselves come from the Rayleigh-Ritz step in double precision,
 so the rounding of the filter enters the energy at second order, and it does not add up from one
 iteration to the next. This is usually enough to finish. The filter changes to double precision
@@ -48,9 +50,6 @@ only when the residual has levelled off and the density stalls as well: its chan
 half of what it was two iterations before. If the change per electron is larger than the
 residual in hartree, the mixing is the likely cause and not rounding. The filter then stays in
 single precision for up to ten iterations.
-
-The Davidson solver has no filter. With it the loop goes from the first step directly to all
-double.
 
 `ScfOptions::first_precision` chooses the step to begin with. With `double_precision` nothing is
 done in single. That is the reference, and the [validation](../validation.md) compares the two.

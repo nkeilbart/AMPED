@@ -7,15 +7,79 @@ $$H\psi_n = \varepsilon_n\psi_n.$$
 A calculation has thousands of plane waves and needs a few hundred bands, so $H$ is never
 stored or diagonalized as a whole. AMPED improves all bands together, in one of two ways:
 
-- **Chebyshev-filtered subspace iteration** (the default) applies $H$ many times and does little
-  else.
-- **Block Davidson** applies $H$ a few times and does more with each result.
+- [**Block Davidson**](#block-davidson) (the default) applies $H$ a few times and does more with each
+  result.
+- **Chebyshev-filtered subspace iteration** applies $H$ many times and does little else. It
+  takes less memory.
 
-`BandSolverOptions::method` selects one. [Which is faster](#chebyshev-or-davidson)
-depends on the system. Most of this page is about the first;
-[Davidson](#block-davidson) has its own section.
+`BandSolverOptions::method` selects one. [Davidson is faster](#chebyshev-or-davidson) or as fast
+in every system compared.
 
 Code: [`eigensolver/make_band_solver.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/make_band_solver.hpp).
+
+(block-davidson)=
+## Block Davidson
+
+A [filter](#chebyshev-filtered-subspace-iteration) of fixed degree gains less the wider the spectrum is, so a calculation with a high
+cutoff needs more iterations. Davidson's method (1975) avoids that by dividing out the large
+kinetic energies. One iteration starts from the bands $\psi_n$ and repeats, three times by
+default:
+
+1. Take the best approximate eigenvectors so far and their residuals
+   $R_n = H\psi_n - \varepsilon_n\psi_n$.
+2. Turn the residuals into corrections $W_n = K_n R_n$, where $K_n$ is a rough inverse of
+   $H - \varepsilon_n$.
+3. Add the corrections to the space and find the best eigenvectors within all of it.
+
+Far above the energy of a band, $H$ is nearly the kinetic energy $T = |\mathbf k+\mathbf G|^2/2$,
+and the inverse is easy. Near it, the residual is best left alone. The preconditioner of Teter,
+Payne and Allan (1989) goes smoothly from one to the other:
+
+$$K = \frac{p}{p + 16x^4}, \qquad p = 27 + 18x + 12x^2 + 8x^3, \qquad
+x = \frac{T}{\tfrac32 T_n},$$
+
+with $T_n$ the kinetic energy of band $n$ at the start of the iteration. The factor 3/2 is the one
+VASP uses, there with the kinetic energy of the residual.
+
+The vectors of the space, $V$, are not orthonormal. The best eigenvectors within it are $Vc$ with
+
+$$V^HHV\,c = \varepsilon\,V^HV\,c,$$
+
+a small eigenproblem of up to four times the number of bands. $V^HV = R^HR$ turns it into an
+ordinary one. Only small matrices are orthonormalized, never the vectors themselves.
+
+Corrections can be linearly dependent up to rounding. To keep the factorization stable their norms are
+taken to be slightly larger, by $1000\epsilon$ in the precision of the corrections, and what is added gets an energy at the top of the
+spectrum. Otherwise a combination that cancels would appear as a false eigenvector at energy zero.
+
+With $m$ corrections an iteration applies $H$ $m+1$ times and borrows $2m+1$ blocks of scratch of
+the size of all bands, or $m+2$ with corrections in single precision. The filter applies it about
+eleven times and borrows two.
+
+### Corrections in single precision
+
+Corrections are small compared with the bands, and so is their rounding error. Single precision
+loses digits of the correction and not of the band, if the bands enter in the right way. An
+iteration starts by making them orthonormal eigenvectors $\psi$ within the space they span, with
+energies $\varepsilon$ and residuals $R$, in double precision. The small eigenproblem needs the
+elements between them and the corrections $W$. It gets them as
+
+$$\psi^H H W = R^H W + \varepsilon\,\psi^H W .$$
+
+What makes the bands change is $\psi^H(H-\varepsilon)W = R^HW$. It vanishes along with the residual,
+and its rounding error does so too. Had $(H\psi)^HW$ been computed in single precision, an error of
+$10^{-7}$ would remain however small the residual.
+
+In double precision remain one application of $H$, the small eigenproblem and the sum of the old bands
+and the corrections. The bands converge as far as with everything in double precision, in as many
+iterations.
+
+The residual reported is that before the last correction, since the final one would need more
+products of whole blocks.
+
+Code: [`eigensolver/davidson_solver.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/davidson_solver.hpp),
+[`eigensolver/correction_space.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/correction_space.hpp),
+[`eigensolver/subspace_problem.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/subspace_problem.hpp).
 
 ## Chebyshev-filtered subspace iteration
 
@@ -60,7 +124,7 @@ amplifies the highest states and the iteration diverges. A few Lanczos steps on 
 band give a bound (Zhou and Li, 2011). They build a small tridiagonal matrix. Its largest
 eigenvalue $\theta$ approaches the top from below, and
 
-$$\lambda_\text{top} \lesssim 1.05\,(\theta + \beta_m |y_m|),$$
+$$\lambda_\text{top} \lesssim b + 0.05\,|b|, \qquad b = \theta + \beta_m |y_m|,$$
 
 where $\beta_m$ is the norm of what the last step left over and $y_m$ the last component of the
 eigenvector that belongs to $\theta$. The sum alone was up to 3.4 % too low in tests with random
@@ -78,50 +142,6 @@ The solver reports the root-mean-square of $\lVert H\psi_n - \varepsilon_n\psi_n
 all bands. It is zero for exact eigenvectors.
 
 Code: [`eigensolver/subspace.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/subspace.hpp).
-
-(block-davidson)=
-## Block Davidson
-
-A filter of fixed degree gains less the wider the spectrum is, so a calculation with a high
-cutoff needs more iterations. Davidson's method (1975) avoids that by dividing out the large
-kinetic energies. One iteration starts from the bands $\psi_n$ and repeats, three times by
-default:
-
-1. Take the best approximate eigenvectors so far and their residuals
-   $R_n = H\psi_n - \varepsilon_n\psi_n$.
-2. Turn the residuals into corrections $W_n = K_n R_n$, where $K_n$ is a rough inverse of
-   $H - \varepsilon_n$.
-3. Add the corrections to the space and find the best eigenvectors within all of it.
-
-Far above the energy of a band, $H$ is nearly the kinetic energy $T = |\mathbf k+\mathbf G|^2/2$,
-and the inverse is easy. Near it, the residual is best left alone. The preconditioner of Teter,
-Payne and Allan (1989) goes smoothly from one to the other:
-
-$$K = \frac{p}{p + 16x^4}, \qquad p = 27 + 18x + 12x^2 + 8x^3, \qquad
-x = \frac{T}{\tfrac32 T_n},$$
-
-with $T_n$ the kinetic energy of band $n$ at the start of the iteration. The factor 3/2 is the one
-VASP uses, there with the kinetic energy of the residual.
-
-The vectors of the space, $V$, are not orthonormal. The best eigenvectors within it are $Vc$ with
-
-$$V^HHV\,c = \varepsilon\,V^HV\,c,$$
-
-a small eigenproblem of up to four times the number of bands. $V^HV = R^HR$ turns it into an
-ordinary one. Only small matrices are orthonormalized, never the vectors themselves.
-
-Corrections can be linearly dependent up to rounding. To keep the factorization stable their norms are
-taken to be slightly larger, by $1000\epsilon$, and what is added gets an energy at the top of the
-spectrum. Otherwise a combination that cancels would appear as a false eigenvector at energy zero.
-
-With $m$ corrections an iteration applies $H$ $m+1$ times and borrows $2m+1$ blocks of scratch of
-the size of all bands. The filter applies it about eleven times and borrows two.
-
-The residual reported is that before the last correction, since the final one would need more
-products of whole blocks.
-
-Code: [`eigensolver/davidson_solver.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/davidson_solver.hpp),
-[`eigensolver/subspace_problem.hpp`](https://github.com/nkeilbart/AMPED/blob/main/src/amped/eigensolver/subspace_problem.hpp).
 
 ## References
 
