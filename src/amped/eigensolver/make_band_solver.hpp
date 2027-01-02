@@ -18,16 +18,18 @@ enum class BandSolverMethod {
 };
 
 struct BandSolverOptions {
-    BandSolverMethod method = BandSolverMethod::chebyshev;
+    BandSolverMethod method = BandSolverMethod::davidson;
     ChebyshevOptions chebyshev;
     DavidsonOptions davidson;
 };
 
 /// How many scratch blocks of the size of all bands the solver borrows at once: what
-/// WorkspaceShape::coefficient_blocks has to be.
-constexpr int scratch_blocks_for(const BandSolverOptions& options) {
-    return options.method == BandSolverMethod::davidson ? davidson_scratch_blocks(options.davidson)
-                                                        : 2;
+/// WorkspaceShape::coefficient_blocks has to be. `mixed_precision` is whether it leaves to single
+/// precision what it can.
+constexpr int scratch_blocks_for(const BandSolverOptions& options, bool mixed_precision) {
+    if (options.method == BandSolverMethod::chebyshev) return 2;
+    return mixed_precision ? davidson_scratch_blocks_mixed(options.davidson)
+                           : davidson_scratch_blocks(options.davidson);
 }
 
 /// The largest matrix the solver works with: what LinearAlgebraShape::max_dimension has to be.

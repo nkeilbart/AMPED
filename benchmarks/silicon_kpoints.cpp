@@ -4,10 +4,11 @@
 // irreducible ones with the density symmetrized. The two must agree. Also the time to average
 // the density once.
 //
-//     silicon_kpoints_benchmark [primitive|cube|moved] [divisions]
+//     silicon_kpoints_benchmark [primitive|cube|moved] [divisions] [double]
 //
 // The cell is the primitive one with two atoms (the default), the cube with eight, or the cube
-// with one atom moved. `divisions` of the k-point grid along each axis are 4 by default. Needs
+// with one atom moved. `divisions` of the k-point grid along each axis are 4 by default.
+// With "double" nothing is done in single precision. Needs
 // AMPED_PSEUDO_DIR (see silicon.hpp).
 #include "amped/basis/fft_grid.hpp"
 #include "amped/scf/ground_state.hpp"
@@ -85,7 +86,7 @@ double averaging_time(const SymmetricSilicon& silicon) {
 
 /// The ground state with the given k-points, symmetrizing the density if asked.
 void run(const SymmetricSilicon& silicon, const KPoints& kpoints, bool symmetrize,
-         const char* name) {
+         const ScfOptions& options, const char* name) {
     const PlaneWaveBasis basis(silicon.cell, silicon.grid, kpoints, benchmark::silicon_cutoff);
     const NonlocalProjectors projectors(basis, silicon.atoms, silicon.species);
     const int band_count = silicon.band_count;
@@ -96,9 +97,11 @@ void run(const SymmetricSilicon& silicon, const KPoints& kpoints, bool symmetriz
     shape.grid = silicon.grid;
     shape.fft_bands = band_count;
     shape.projectors = projectors.count();
+    shape.coefficient_blocks = scratch_blocks_for<double>(options);
     Workspace<double> workspace(shape);
     LinearAlgebra linear_algebra(
-        LinearAlgebraShape{.max_dimension = band_count, .max_matrices = kpoints.count()});
+        LinearAlgebraShape{.max_dimension = matrix_dimension_for(options.solver, band_count),
+                           .max_matrices = kpoints.count()});
 
     const PhysicalSystem system{.basis = basis,
                                 .density_grid = silicon.density_grid,
@@ -107,7 +110,7 @@ void run(const SymmetricSilicon& silicon, const KPoints& kpoints, bool symmetriz
                                 .projectors = projectors,
                                 .functional = xc::functional_named(silicon.species[0].functional),
                                 .symmetrizer = symmetrize ? &silicon.symmetrizer : nullptr};
-    GroundState<double> state(system, workspace, linear_algebra);
+    GroundState<double> state(system, workspace, linear_algebra, options);
     CoefficientBlock<Complex<double>> psi("psi", kpoints.count(), band_count, basis.size());
     VectorBatch<double> eigenvalues("eigenvalues", band_count, kpoints.count());
 
@@ -143,7 +146,11 @@ int main(int argc, char* argv[]) {
         silicon.grid[2], silicon.operations.size(), n, n, n);
     std::printf("averaging the density, %d plane waves: %.3f ms\n",
                 silicon.density_grid.basis().size(), averaging_time(silicon));
-    run(silicon, reduced, true, "irreducible");
-    run(silicon, full, false, "full grid");
+    ScfOptions options;
+    if (argc > 3 && std::string(argv[3]) == "double") {
+        options.first_precision = SolverPrecision::double_precision;
+    }
+    run(silicon, reduced, true, options, "irreducible");
+    run(silicon, full, false, options, "full grid");
     return 0;
 }

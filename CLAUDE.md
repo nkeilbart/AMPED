@@ -115,7 +115,7 @@ These are settled. Do not reopen them without a new reason.
 - No Python reference implementation.
 - Pseudopotentials in the order norm-conserving, ultrasoft, PAW, behind one
   generalized-eigenproblem interface.
-- Chebyshev filtering is the default eigensolver; the others are selectable.
+- Block Davidson is the default eigensolver; the others are selectable.
 - Dense linear algebra calls each backend's vendor library directly. Kokkos
   Kernels is not used.
 - Exchange-correlation functionals are a standalone module that uses only the

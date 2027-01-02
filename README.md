@@ -21,7 +21,7 @@ no input file or program yet. There so far:
 - norm-conserving pseudopotentials: the file reader, the local potential and the
   projectors,
 - the Hamiltonian, applied to all bands at all k-points,
-- two eigensolvers to choose from: a Chebyshev filter (the default) and block Davidson,
+- two eigensolvers to choose from: block Davidson (the default) and a Chebyshev filter,
 - the density, and the Hartree and exchange-correlation potentials (LDA and PBE),
 - the self-consistent loop with the total energy, in single precision as far as rounding
   allows and then in double,

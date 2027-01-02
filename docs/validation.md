@@ -103,14 +103,17 @@ because the cell is a multiple of a smaller one.
 
 ## Mixed precision
 
-Silicon, PBE, one k-point unless stated, the density to 1e-7 per electron. Total energies in rydberg:
+Silicon, PBE, one k-point unless stated, the density to 1e-7 per electron. Total energies in rydberg,
+with the iterations of the Davidson solver in brackets:
 
 | | Mixed | All double | Quantum ESPRESSO 7.6 |
 |---|---|---|---|
-| 64 atoms, 25 Ry | -503.8961513613 | -503.8961513614 | -503.89615422 |
-| 64 atoms displaced by up to 0.3 bohr, 25 Ry | -502.6956561803 | -502.6956561805 | -502.69565835 |
-| 8 atoms displaced by up to 0.2 bohr, 40 Ry, filter of degree 20 | -62.2458441576 | -62.2458441576 | -62.24584416 |
-| The same, 25 Ry, 14 k-points | -62.9543584703 | -62.9543584703 | |
+| 64 atoms, 25 Ry | -503.8961513614 (11) | -503.8961513614 (11) | -503.89615422 |
+| 64 atoms displaced by up to 0.3 bohr, 25 Ry | -502.6956561805 (13) | -502.6956561805 (13) | -502.69565835 |
+| 8 atoms displaced by up to 0.2 bohr, 40 Ry | -62.2458441576 (20) | -62.2458441576 (20) | -62.24584416 |
+| The same, 25 Ry, 14 k-points | -62.9543584704 (11) | -62.9543584704 (11) | -62.95435850 |
+
+The Chebyshev filter gives the same energies to 2e-10 Ry, in either precision.
 
 The difference of 2 to 3e-6 Ry to Quantum ESPRESSO for 64 atoms is that of the Ewald energy
 ([known differences](#known-differences)). The parts of the energy are more sensitive than their
@@ -118,7 +121,8 @@ sum. For the first system the Hartree energy differs by 1.7e-6 Ry between mixed 
 precision, both at a density change of 1e-7. Quantum ESPRESSO with `conv_thr = 1e-12` is 1.0e-6 Ry above
 the value in double precision.
 
-The residual of the occupied bands levels off at 0.2 to 1.5 times $\epsilon E_\text{cut}$ in
+The rest of this section is about the Chebyshev filter, with which the change of precision was
+studied. The residual of the occupied bands levels off at 0.2 to 1.5 times $\epsilon E_\text{cut}$ in
 single precision, in seven silicon cells of 8 to 64 atoms with cutoffs of 25 to 80 Ry. With only
 the filter in single precision, the density settles to between 3e-8 and 2e-7 per electron. In
 the 40 Ry cell above that is not enough for the default tolerance, and the last iterations are
@@ -147,7 +151,9 @@ iterations in brackets:
 | 64 atoms, 25 Ry | -503.8961513614 (11) | -503.8961513614 (13) | -503.89615422 (12) |
 | 64 atoms in a row, 25 Ry | -502.5564574870 (15) | -502.5564574870 (25) | -502.55646035 (30) |
 
-In mixed precision Davidson takes 11, 12, 11 and 16 iterations and gives the same energies to 1e-10 Ry.
+The Davidson column is all in double precision. In mixed precision, the default, the iterations are
+11, 12, 11 and 16 and the energies the same to 1e-10 Ry. Corrections in single precision do not limit the
+bands: the 64 atoms and the 80 Ry cell converge to a density change of 1e-12 per electron with them.
 
 The iterations of the three columns are not the same amount of work, and the codes stop by different
 criteria. Quantum ESPRESSO ran with `conv_thr = 1e-10` for the 8 atoms and 1e-8 for the 64.

@@ -12,10 +12,9 @@ void PrecisionSwitch::update(double density_change, double band_residual,
     done_.push_back({density_change, band_residual});
 
     if (current_ == SolverPrecision::single_precision && bands_need_double(largest_eigenvalue)) {
-        current_ = has_filter_ ? SolverPrecision::single_precision_filter
-                               : SolverPrecision::double_precision;
+        current_ = SolverPrecision::mixed_precision;
         done_.clear();
-    } else if (current_ == SolverPrecision::single_precision_filter && filter_needs_double()) {
+    } else if (current_ == SolverPrecision::mixed_precision && all_needs_double()) {
         current_ = SolverPrecision::double_precision;
         done_.clear();
     }
@@ -36,7 +35,7 @@ bool PrecisionSwitch::bands_need_double(double largest_eigenvalue) const {
     return last.band_residual < rounding || residual_levels_off();
 }
 
-bool PrecisionSwitch::filter_needs_double() const {
+bool PrecisionSwitch::all_needs_double() const {
     // The density often improves for some iterations after the residual has levelled off, far
     // enough to reach the tolerance. The filter in double precision costs several times more,
     // so wait until the density stalls as well.

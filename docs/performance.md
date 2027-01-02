@@ -242,27 +242,28 @@ and number of bands, one process.
 
 | | Iterations | Time | GPU memory |
 |---|---|---|---|
-| AMPED, mixed precision (the default), density to 1e-7 | 13 | 1.5 s | 1.10 GB |
-| AMPED, all in double precision, density to 1e-7 | 13 | 6.8 s | 1.02 GB |
-| AMPED, all in single precision, density to 1e-5 | 9 | 0.8 s | 0.84 GB |
+| AMPED, mixed precision (the default), density to 1e-7 | 11 | 1.5 s | 1.27 GB |
+| AMPED, all in double precision, density to 1e-7 | 11 | 4.9 s | 1.25 GB |
+| AMPED, all in single precision, density to 1e-5 | 7 | 0.6 s | 0.97 GB |
 | Quantum ESPRESSO, double, to 1e-8 Ry | 12 | 5.9 s | 1.45 GB |
 
-Mixed precision gives the total energy of double precision to 1e-8 Ry. Nine of its iterations
-are wholly in single precision, at 57 ms each. The other four have only the filter in single
-and take 0.12 s each, against 0.5 s in double. About 0.3 s of the 1.5 s are spent once, when the
-CUDA libraries are first used in double precision: a second run in the same process takes 1.2 s.
+Mixed precision gives the total energy of double precision to 1e-8 Ry. Seven of its iterations
+are wholly in single precision, at 47 ms each. The other four have the bands in double and the
+corrections in single. About 0.3 s of the 1.5 s are spent once, when the CUDA libraries are first
+used in double precision: a second run in the same process takes 1.1 s.
 
 The memory is what `nvidia-smi` shows above the idle card, including the CUDA runtime and
-151 MB for emulated products. Mixed precision needs 76 MB more than double, nearly all of it for
-the projectors in single precision. Its scratch is that of double precision, used for both.
+151 MB for emulated products. The projectors in
+single precision take 76 MB. Otherwise single precision works in the scratch of double.
 
-All in double precision, Quantum ESPRESSO is faster than the Chebyshev filter (but not than
-[Davidson](#chebyshev-or-davidson)). The reason is its solver, not the cost of applying the
+With the Chebyshev filter instead of [Davidson](#chebyshev-or-davidson), and all in double
+precision, Quantum ESPRESSO is faster. The reason is the solver, not the cost of applying the
 Hamiltonian: it applies it to a band about 6,300 times (estimated from its timing
 report), the Chebyshev filter here about 25,000 times. The degree of the filter makes little
 difference here: with 8 to 12 the time of the whole run changes by 7 % at most.
 
-The [rule](theory/self_consistency.md#precision) for the change of precision was compared with fixed
+The [rule](theory/self_consistency.md#precision) for the change of precision was, with the
+Chebyshev filter, compared with fixed
 thresholds on the density change, for silicon cells of 8 to 64 atoms. For the 64 atoms here the time
 hardly depends on it. A threshold of 1e-6 was never reached in two of four systems, because
 rounding stops the density before that. The rule has a cost too: in a row of 64 atoms the
@@ -276,51 +277,55 @@ Time of the self-consistent loop in seconds, with the iterations in brackets, fo
 The density converges to 1e-7 per electron. The time of Quantum ESPRESSO 7.6 is that of its
 `electrons` routine.
 
-| | Chebyshev, mixed | Davidson, mixed | Chebyshev, double | Davidson, double | Quantum ESPRESSO, double |
+| | Davidson, mixed (the default) | Chebyshev, mixed | Davidson, double | Chebyshev, double | Quantum ESPRESSO, double |
 |---|---|---|---|---|---|
-| 64 atoms, 25 Ry | 1.3 (13) | 1.8 (11) | 6.5 (13) | 4.6 (11) | 5.0 (12) |
-| 64 atoms in a row, 25 Ry | 4.8 (30) | 2.9 (16) | 11.4 (25) | 6.0 (15) | 11.3 (29) |
-| 8 atoms, 14 k-points, 25 Ry | 1.6 (37) | 0.7 (11) | 4.2 (29) | 1.6 (11) | 4.8 (12) |
-| The same, 80 Ry | not in 60 | 3.5 (12) | not in 60 | 7.7 (11) | 8.1 (11) |
+| 64 atoms, 25 Ry | 1.1 (11) | 1.1 (13) | 4.6 (11) | 6.5 (13) | 5.0 (12) |
+| 64 atoms in a row, 25 Ry | 1.7 (16) | 4.8 (30) | 6.0 (15) | 11.4 (25) | 11.3 (29) |
+| 8 atoms, 14 k-points, 25 Ry | 0.4 (11) | 1.6 (37) | 1.6 (11) | 4.2 (29) | 4.8 (12) |
+| The same, 80 Ry | 1.7 (12) | not in 60 | 7.7 (11) | not in 60 | 8.1 (11) |
 
 `conv_thr` is 1e-8 for the 64 atoms and 1e-10 for the 8. The 8 atoms are displaced by up to
-0.2 bohr. Times of AMPED are those of a second run in the same process, without the 0.4 s that the
+0.2 bohr. Times of AMPED are those of a second run in the same process, without the 0.3 s that the
 CUDA libraries take to start, except for the filter with the 80 Ry cell. A filter of a higher degree
 converges there, but takes longer: degree 40 needs 14 iterations and 44 s in double.
 
-Davidson is faster in all of these but one: a large cell in mixed precision, where the filter
-runs in single to the end. It has no such step, and does its last four iterations wholly in double.
+Most of the gain in mixed precision comes from the corrections, which are in
+[single precision](theory/eigensolver.md#corrections-in-single-precision) also when the bands are in double. For the
+64 atoms an iteration with all in double takes 330 ms, with the corrections in single 160 ms, and with
+all in single 47 ms. It takes as many iterations: 11 in each case.
 
-Davidson takes more memory: 1.35 GB for the 64 atoms in mixed precision and 1.25 GB in double,
-against 1.10 and 1.02 GB. It borrows seven scratch blocks of 41 MB, the filter two.
+Of the 330 ms, four applications of $H$ are 131 ms and the small eigenproblems about 70 ms. Of the 160 ms,
+$H$ is 46 ms, 33 of them for the one application in double. The small eigenproblems, which stay in
+double, are now the largest part.
 
-With two corrections per iteration instead of three, the 64 atoms take 1.2 s in mixed and 3.7 s in
-double precision, with 0.1 GB less memory. The smaller cells then need about twice the iterations: in
-double the 80 Ry cell takes 10.3 s. Three is the default because it is never far from the best.
+Davidson takes more memory than the filter: 1.27 GB for the 64 atoms in mixed precision and 1.25 GB in
+double, against 1.09 and 1.01 GB. It borrows five scratch blocks of 41 MB in mixed precision and seven
+in double, the filter two.
 
-For the 64 atoms, one Davidson iteration in double precision takes 308 ms. Four applications of H
-are 131 ms of that, and the four small eigenproblems about 70 ms. The rest is mostly products of
-whole blocks.
+With two corrections per iteration instead of three, the 64 atoms take 0.9 s in mixed precision, with
+60 MB less memory, and the row 1.3 s. The smaller cells then need over twice the iterations: 27 at 25 Ry
+and 29 at 80 Ry, for 0.8 and 2.9 s. Three is the default because it is never far from the best.
 
 The factor 1.5 in the [preconditioner](#block-davidson) was compared with 1,
 which needs as many iterations, and 3, which needs more.
 
 ## Symmetry
 
-`benchmarks/silicon_kpoints.cpp`, silicon ground states in double precision, time of the
-self-consistent loop:
+`benchmarks/silicon_kpoints.cpp`, silicon ground states, time of the self-consistent loop:
 
-| | All k-points | Reduced by symmetry | Quantum ESPRESSO, reduced |
-|---|---|---|---|
-| 2 atoms, 4 x 4 x 4 | 0.55 s (64) | 0.35 s (8) | 1.4 s |
-| 2 atoms, 8 x 8 x 8 | 3.7 s (512) | 0.46 s (29) | 4.7 s |
-| 8 atoms, 4 x 4 x 4 | 7.6 s (64) | 1.6 s (10) | 4.4 s |
+| | All k-points, mixed | Reduced, mixed | All k-points, double | Reduced, double | Quantum ESPRESSO, reduced |
+|---|---|---|---|---|---|
+| 2 atoms, 4 x 4 x 4 | 0.36 s (64) | 0.32 s (8) | 0.66 s (64) | 0.46 s (8) | 1.4 s |
+| 2 atoms, 8 x 8 x 8 | 2.5 s (512) | 0.41 s (29) | 4.7 s (512) | 0.62 s (29) | 4.7 s |
+| 8 atoms, 4 x 4 x 4 | 1.5 s (64) | 0.62 s (10) | 3.6 s (64) | 1.4 s (10) | 4.4 s |
 
 The numbers of k-points are in brackets. AMPED stops at a density change of 1e-7 per electron and
-Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy.
+Quantum ESPRESSO at `conv_thr = 1e-10`, which is not the same accuracy. All times include the 0.3 to
+0.4 s that the CUDA libraries take to start.
 
-In mixed precision the 512 k-points take 1.2 s instead of 3.7 s. Runs shorter than about half a
-second gain nothing, because the CUDA libraries take 0.4 s to start.
+With very many k-points of a tiny cell the Davidson solver is slower than the Chebyshev filter, which takes
+1.2 s in mixed precision for the 512 k-points and 3.7 s in double. The likely reason is that the
+Davidson solver inverts a small matrix per k-point, one after another, four times per iteration.
 
 Averaging the density over 48 operations takes 1.1 ms for 144,000 plane waves (64 silicon atoms at
 25 Ry), once per iteration. It

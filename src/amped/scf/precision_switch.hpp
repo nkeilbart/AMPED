@@ -20,8 +20,9 @@ enum class SolverPrecision {
     /// Everything about the bands in single precision. The density and the potential are in
     /// double precision even so.
     single_precision,
-    /// The Chebyshev filter in single precision, the bands and all other steps in double.
-    single_precision_filter,
+    /// The bands in double precision, and in single what the solver can do there without loss:
+    /// the Chebyshev filter, or the corrections of the Davidson solver.
+    mixed_precision,
     /// Everything in double precision.
     double_precision,
 };
@@ -30,14 +31,9 @@ enum class SolverPrecision {
 class PrecisionSwitch {
 public:
     /// Starts with `first` and never goes beyond `last`. `density_tolerance` is the density
-    /// change at which the loop ends. A solver without a filter goes from single precision
-    /// directly to double.
-    PrecisionSwitch(SolverPrecision first, SolverPrecision last, double density_tolerance,
-                    bool has_filter = true)
-        : current_(first),
-          last_(last),
-          density_tolerance_(density_tolerance),
-          has_filter_(has_filter) {}
+    /// change at which the loop ends.
+    PrecisionSwitch(SolverPrecision first, SolverPrecision last, double density_tolerance)
+        : current_(first), last_(last), density_tolerance_(density_tolerance) {}
 
     [[nodiscard]] SolverPrecision current() const { return current_; }
 
@@ -58,12 +54,11 @@ private:
     /// can rise for one or two in the beginning.
     [[nodiscard]] bool residual_levels_off() const;
     [[nodiscard]] bool bands_need_double(double largest_eigenvalue) const;
-    [[nodiscard]] bool filter_needs_double() const;
+    [[nodiscard]] bool all_needs_double() const;
 
     SolverPrecision current_;
     SolverPrecision last_;
     double density_tolerance_;
-    bool has_filter_;
     /// The iterations done in the current precision.
     std::vector<Iteration> done_;
 };

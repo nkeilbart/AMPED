@@ -19,7 +19,7 @@ an NVIDIA RTX 5080; all others are estimates.
 | GPU layer | Kokkos from the start; CUDA backend first, the CPU as reference |
 | Basis | Plane waves |
 | Pseudopotentials | One generalized-eigenproblem interface; norm-conserving, then ultrasoft, then PAW. PAW is the production path. Files in UPF |
-| Default eigensolver | Chebyshev-filtered subspace iteration |
+| Default eigensolver | Block Davidson, with the corrections in single precision |
 | Precision | Mixed: single for the bulk, emulated or native double where needed |
 | Memory | Allocate once; no allocation or deep copy inside the self-consistent (SCF) loop |
 | Reference | The all-double CPU build |
@@ -33,8 +33,8 @@ Conversion to rydberg, electronvolt or angstrom happens only at input and output
 - **Kernel:** apply the Hamiltonian to a whole block of bands, batched across
   k-points, in one call. Everything else is built on it.
 - **Eigensolvers,** all selectable, on the shared kernel:
-  1. Chebyshev filtering (default; done)
-  2. Block Davidson (done)
+  1. Block Davidson (default; done)
+  2. Chebyshev filtering (done)
   3. Preconditioned conjugate gradient (PPCG or LOBPCG)
   4. RMM-DIIS
   5. Band-by-band conjugate gradient
@@ -65,7 +65,7 @@ memory.
 | Data | Precision |
 |---|---|
 | Everything about the bands in the first SCF iterations | Single |
-| The bands in the last SCF iterations | Double; their Chebyshev filter still in single |
+| The bands in the last SCF iterations | Double; the corrections to them, or their Chebyshev filter, still in single |
 | The filter, if a tight tolerance needs it | Double |
 | Energy sums, density, potential, mixing history | Double throughout |
 

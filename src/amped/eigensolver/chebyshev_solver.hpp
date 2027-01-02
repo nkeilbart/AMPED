@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Chebyshev-filtered subspace iteration: the default eigensolver.
+// Chebyshev-filtered subspace iteration.
 //
 // Zhou, Saad, Tiago and Chelikowsky, J. Comput. Phys. 219, 172 (2006). The
 // lowest eigenvectors of H are found by repeating three steps on a block of

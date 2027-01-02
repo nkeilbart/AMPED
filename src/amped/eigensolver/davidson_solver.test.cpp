@@ -2,6 +2,7 @@
 #include "amped/eigensolver/davidson_solver.hpp"
 
 #include "amped/device/allocation_counter.hpp"
+#include "amped/eigensolver/single_precision_solver.hpp"
 #include "amped/eigensolver/testing.hpp"
 
 #include <catch2/catch_template_test_macros.hpp>
@@ -10,6 +11,7 @@
 
 #include <cmath>
 #include <concepts>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 
@@ -95,6 +97,42 @@ TEMPLATE_TEST_CASE("Davidson iterations do not depend on the zero of energy", "[
     }
 }
 
+TEST_CASE("corrections in single precision do not limit the bands", "[eigensolver][precision]") {
+    // At a high cutoff, corrections that are only rounding have large products with H.
+    const System system(GENERATE(10.0, 40.0));
+    const DavidsonOptions options{.corrections = GENERATE(1, 2, 3, 4)};
+    auto setup = setup_for<double>(system, options);
+    WorkspaceShape shape = testing::shape_for(system, band_count, 4);
+    shape.coefficient_blocks = davidson_scratch_blocks_mixed(options);
+    Workspace<double> workspace(shape);
+    const Hamiltonian<double> hamiltonian(system.basis, system.projectors, setup.potential,
+                                          workspace, setup.linear_algebra);
+    BandSolverOptions solver_options;
+    solver_options.davidson = options;
+    SinglePrecisionSolver single(system.basis, system.projectors, setup.potential, workspace,
+                                 setup.linear_algebra, solver_options, band_count);
+    DavidsonSolver<double> solver(hamiltonian, workspace, setup.linear_algebra, band_count,
+                                  options);
+    solver.correct_with(std::bind_front(&SinglePrecisionSolver::correct, &single));
+
+    solver.prepare(setup.psi, setup.eigenvalues);
+    for (int i = 0; i < 60; ++i) solver.iterate(setup.psi, setup.eigenvalues);
+    // The highest bands converge last, and not at all in this time with one correction.
+    const VectorBatch<double> weights("weights", band_count, system.kpoints.count());
+    for_each(
+        "weights", extents(compared_bands, system.kpoints.count()),
+        AMPED_KERNEL(int band, int k) { weights(band, k) = 1; });
+    REQUIRE(testing::deviation_from_orthonormal(setup.linear_algebra, setup.psi) < 1e-11);
+    const auto reference = testing::dense_eigenvalues(system, setup.potential);
+    REQUIRE(largest_error(setup.eigenvalues, reference) < 1e-10);
+    // Found in double precision throughout, unlike what iterate() returns.
+    const double residual =
+        rayleigh_ritz(hamiltonian, setup.linear_algebra, workspace, ProductPrecision::native,
+                      setup.psi, setup.eigenvalues, weights);
+    CAPTURE(options.corrections, residual);
+    REQUIRE(residual < 1e-9);
+}
+
 TEST_CASE("the gain of a Davidson iteration does not depend on the cutoff", "[eigensolver]") {
     const auto iterations_to_converge = [](double cutoff) {
         const System system(cutoff);
@@ -141,8 +179,9 @@ TEST_CASE("the preconditioner keeps small kinetic energies and divides by large 
     for_each(
         "ones", extents(3, 3),
         AMPED_KERNEL(int band, int g) { residual(0, band, g) = Complex<double>(1); });
-    detail::precondition(kinetic_energy, band_energy, residual);
-    const auto host = host_copy(residual);
+    const CoefficientBlock<Complex<double>> correction("correction", 1, 3, 3);
+    detail::precondition(kinetic_energy, band_energy, residual, correction);
+    const auto host = host_copy(correction);
     REQUIRE(host(0, 0, 0).real() == 1);
     REQUIRE(std::abs(host(0, 0, 1).real() - 65.0 / 81.0) < 1e-14);  // x = 1
     REQUIRE(std::abs(host(0, 0, 2).real() * 2e4 - 1) < 1e-3);       // x = 1e4

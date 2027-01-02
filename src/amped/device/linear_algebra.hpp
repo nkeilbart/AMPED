@@ -85,6 +85,9 @@ public:
     LinearAlgebra(const LinearAlgebra&) = delete;
     LinearAlgebra& operator=(const LinearAlgebra&) = delete;
 
+    /// The largest matrix dimension that scratch was reserved for.
+    [[nodiscard]] int max_dimension() const;
+
     /// Whether products can be emulated: memory was reserved, and the hardware gains by it.
     [[nodiscard]] bool can_emulate() const;
 

@@ -24,10 +24,11 @@ namespace detail {
 template <typename DoubleView, typename SingleView>
 class PoolLoan {
 public:
-    PoolLoan(ScratchPool<DoubleView>& lender, ScratchPool<SingleView>& borrower)
+    /// Lends all arrays but `kept`, which the caller has in use.
+    PoolLoan(ScratchPool<DoubleView>& lender, ScratchPool<SingleView>& borrower, int kept = 0)
         : borrower_(borrower) {
         std::vector<SingleView> arrays;
-        for (int i = 0; i < lender.size(); ++i) {
+        for (int i = kept; i < lender.size(); ++i) {
             leases_.push_back(lender.borrow());
             const DoubleView& array = leases_.back().view();
             auto* const memory = reinterpret_cast<typename SingleView::pointer_type>(array.data());
@@ -54,11 +55,14 @@ private:
 /// Gives `borrower` the memory of `lender` until this object goes out of scope. No array of
 /// `lender` may be in use when the loan begins, and none of `borrower` when it ends.
 ///
+/// The exception are `kept_blocks` coefficient blocks: as many must be in use when the loan
+/// begins, and they remain with `lender`.
+///
 /// Allocates no array. What the arrays hold is lost, in both directions.
 class WorkspaceLoan {
 public:
-    WorkspaceLoan(Workspace<double>& lender, Workspace<float>& borrower)
-        : coefficient_blocks_(lender.coefficient_blocks, borrower.coefficient_blocks),
+    WorkspaceLoan(Workspace<double>& lender, Workspace<float>& borrower, int kept_blocks = 0)
+        : coefficient_blocks_(lender.coefficient_blocks, borrower.coefficient_blocks, kept_blocks),
           one_band_blocks_(lender.one_band_blocks, borrower.one_band_blocks),
           grid_blocks_(lender.grid_blocks, borrower.grid_blocks),
           band_matrices_(lender.band_matrices, borrower.band_matrices),
