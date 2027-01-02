@@ -146,7 +146,7 @@ iterations in brackets:
 
 | | Davidson | Chebyshev filter, degree 10 | Quantum ESPRESSO 7.6 |
 |---|---|---|---|
-| 8 atoms displaced by up to 0.2 bohr, 14 k-points, 25 Ry | -62.9543584704 (11) | -62.9543584703 (29) | -62.95435850 (12) |
+| 8 atoms displaced by up to 0.2 bohr, 14 k-points, 25 Ry | -62.9543584704 (11) | -62.9543584703 (31) | -62.95435850 (12) |
 | The same, 80 Ry | -62.9635416914 (11) | not in 60 iterations | -62.96354163 (11) |
 | 64 atoms, 25 Ry | -503.8961513614 (10) | -503.8961513614 (13) | -503.89615422 (12) |
 | 64 atoms in a row, 25 Ry | -502.5564574870 (15) | -502.5564574870 (25) | -502.55646035 (30) |
