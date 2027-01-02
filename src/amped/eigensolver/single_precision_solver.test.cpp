@@ -33,8 +33,8 @@ struct Setup {
         LinearAlgebraShape{.max_dimension = band_count, .max_matrices = system.kpoints.count()}};
     Hamiltonian<double> hamiltonian{system.basis, system.projectors, potential, workspace,
                                     linear_algebra};
-    SinglePrecisionSolver single{system.basis, system.projectors, potential,
-                                 workspace,    linear_algebra,    ChebyshevOptions{}};
+    SinglePrecisionSolver single{system.basis,   system.projectors,   potential, workspace,
+                                 linear_algebra, BandSolverOptions{}, band_count};
 };
 
 /// The largest difference between two blocks, and the largest value of the second.

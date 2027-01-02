@@ -12,7 +12,8 @@ void PrecisionSwitch::update(double density_change, double band_residual,
     done_.push_back({density_change, band_residual});
 
     if (current_ == SolverPrecision::single_precision && bands_need_double(largest_eigenvalue)) {
-        current_ = SolverPrecision::single_precision_filter;
+        current_ = has_filter_ ? SolverPrecision::single_precision_filter
+                               : SolverPrecision::double_precision;
         done_.clear();
     } else if (current_ == SolverPrecision::single_precision_filter && filter_needs_double()) {
         current_ = SolverPrecision::double_precision;

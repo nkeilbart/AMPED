@@ -11,6 +11,7 @@
 #include "amped/device/parallel.hpp"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 
@@ -113,6 +114,37 @@ double inner_product(const CoefficientBlock<Complex<Real>>& left,
         });
 }
 
+namespace detail {
+
+/// The square root of what `weighted_squares` is per unit of weight, for one weight per band
+/// and k-point, or one if there are none (an empty array).
+inline double root_mean(double weighted_squares, const VectorBatch<double>& weights,
+                        std::size_t bands, std::size_t kpoints) {
+    if (weights.empty()) return std::sqrt(weighted_squares / static_cast<double>(bands * kpoints));
+    const auto sum_of_weights = sum_over<double>(
+        "sum_of_weights", extents(bands, kpoints),
+        AMPED_KERNEL(int band, int k, double& sum) { sum += weights(band, k); });
+    return std::sqrt(weighted_squares / sum_of_weights);
+}
+
+}  // namespace detail
+
+/// The root mean square of the norms of the bands. A band counts in proportion to its weight
+/// in `weights`, indexed (band, k-point); without weights (an empty array) all count alike.
+template <RealScalar Real>
+double weighted_norm(const CoefficientBlock<Complex<Real>>& bands,
+                     const VectorBatch<double>& weights) {
+    const bool alike = weights.empty();
+    const auto squares = sum_over<double>(
+        "weighted_norm", extents(bands.extent(0), bands.extent(1), bands.extent(2)),
+        AMPED_KERNEL(int k, int band, int g, double& sum) {
+            const Complex<Real> c = bands(k, band, g);
+            const auto square = static_cast<double>(c.real() * c.real() + c.imag() * c.imag());
+            sum += (alike ? 1.0 : weights(band, k)) * square;
+        });
+    return detail::root_mean(squares, weights, bands.extent(1), bands.extent(0));
+}
+
 /// The residual of the bands, in hartree: the root mean square of |h_psi - eigenvalue * psi|
 /// over bands and k-points. It is zero for exact eigenvectors.
 ///
@@ -130,10 +162,7 @@ double weighted_residual(const CoefficientBlock<Complex<Real>>& h_psi,
             const auto square = static_cast<double>(r.real() * r.real() + r.imag() * r.imag());
             sum += (alike ? 1.0 : weights(band, k)) * square;
         });
-    const auto sum_of_weights = sum_over<double>(
-        "sum_of_weights", extents(psi.extent(1), psi.extent(0)),
-        AMPED_KERNEL(int band, int k, double& sum) { sum += alike ? 1.0 : weights(band, k); });
-    return std::sqrt(weighted_sum / sum_of_weights);
+    return detail::root_mean(weighted_sum, weights, psi.extent(1), psi.extent(0));
 }
 
 }  // namespace amped
