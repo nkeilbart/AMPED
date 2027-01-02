@@ -53,6 +53,43 @@ TEMPLATE_TEST_CASE("the spectrum bound lies above the largest eigenvalue", "[eig
     }
 }
 
+TEMPLATE_TEST_CASE("the spectrum bound follows the potential", "[eigensolver]", float, double) {
+    using Real = TestType;
+    const System system;
+    Setup<Real> setup{.system = system, .band_count = band_count};
+    const Vector<double> potential = setup.potential;
+    const int points = static_cast<int>(potential.extent(0));
+    const auto raise_by = [&](double change, int step) {
+        for_each(
+            "raise", extents(points),
+            AMPED_KERNEL(int i) { potential(i) += i % step == 0 ? change : 0.0; });
+    };
+    const auto fresh_bound = [&] {
+        SpectrumBound<Real> bound(points);
+        bound.follow(setup.hamiltonian, setup.workspace);
+        return bound.value();
+    };
+    SpectrumBound<Real> bound(points);
+    REQUIRE(bound.value() == 0);
+    bound.follow(setup.hamiltonian, setup.workspace);
+    const double start = bound.value();
+
+    // Small changes, up or down, are added to the bound, each counted from the start.
+    const double small = 0.004 * start;
+    raise_by(small, 7);
+    bound.follow(setup.hamiltonian, setup.workspace);
+    REQUIRE(std::abs(bound.value() - start - small) < 1e-5);
+    raise_by(-small, 7);
+    bound.follow(setup.hamiltonian, setup.workspace);
+    REQUIRE(std::abs(bound.value() - start) < 1e-5);
+
+    // After a large one the bound is found anew.
+    raise_by(start, 1);
+    bound.follow(setup.hamiltonian, setup.workspace);
+    REQUIRE(bound.value() == fresh_bound());
+    REQUIRE(bound.value() > 1.5 * start);
+}
+
 TEST_CASE("the top of a tridiagonal matrix is found", "[eigensolver]") {
     // Zeros on the diagonal and ones beside it: the largest eigenvalue of the n x n matrix is
     // 2 cos(pi / (n + 1)), and the components of its eigenvector are proportional to
